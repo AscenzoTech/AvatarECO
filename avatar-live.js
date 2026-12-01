@@ -1,4 +1,4 @@
-/* AvatarECO v2.4 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v2.4.1 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -59,8 +59,8 @@ function fail(s,msg){if(!alive(s))return;if(prepared===s){cueError=msg;cancelPre
 function bounded(p,ms,error){let timer;return Promise.race([Promise.resolve(p),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(error)),ms);})]).finally(()=>clearTimeout(timer));}
 function hideAudioRetry(){const button=$('ecoAudioRetry');if(button)button.hidden=true;}
 function showAudioRetry(s){const button=$('ecoAudioRetry');if(button&&onAir(s))button.hidden=false;}
-function stopObserving(s){if(s.frameHandle!=null&&s.video.cancelVideoFrameCallback){try{s.video.cancelVideoFrameCallback(s.frameHandle);}catch{}}s.frameHandle=null;}
-function observeFrames(s){s.frameAt=0;s.lastTime=Number(s.video.currentTime)||0;stopObserving(s);if(typeof s.video.requestVideoFrameCallback!=='function')return;const tick=()=>{if(!alive(s))return;s.frameAt=Date.now();s.frameHandle=s.video.requestVideoFrameCallback(tick);};s.frameHandle=s.video.requestVideoFrameCallback(tick);}
+function stopObserving(s){const v=s.observedVideo||s.video;if(s.frameHandle!=null&&v?.cancelVideoFrameCallback){try{v.cancelVideoFrameCallback(s.frameHandle);}catch{}}s.frameHandle=null;s.observedVideo=null;}
+function observeFrames(s){stopObserving(s);const v=s.video;s.frameAt=0;s.lastTime=Number(v.currentTime)||0;s.observedVideo=v;if(typeof v.requestVideoFrameCallback!=='function')return;const tick=()=>{if(!alive(s)||s.observedVideo!==v)return;s.frameAt=Date.now();s.frameHandle=v.requestVideoFrameCallback(tick);};s.frameHandle=v.requestVideoFrameCallback(tick);}
 function validFrame(s){const v=s.video;if(!s.attached||!v.srcObject||v.readyState<2||!v.videoWidth||!v.videoHeight||v.paused)return false;const t=Number(v.currentTime)||0;if(t>s.lastTime+.005)s.frameAt=Date.now();s.lastTime=t;return s.frameAt>0;}
 async function playLive(s){if(!alive(s)||!s.attached||s.playingAttempt)return;s.playingAttempt=true;try{const v=s.video;v.muted=false;try{await bounded(v.play(),4000,'Reproducción sin confirmación');s.playBlocked=false;}catch{if(!alive(s))return;v.muted=true;try{await bounded(v.play(),4000,'Reproducción sin confirmación');s.playBlocked=false;}catch{s.playBlocked=true;}}if(alive(s)&&(v.muted||s.playBlocked)){showAudioRetry(s);message('Safari requiere activar el audio. Pulsa Activar sonido.');}}finally{s.playingAttempt=false;}}
 async function waitVideo(s){const start=Date.now();while(alive(s)&&Date.now()-start<25000){if(s.attachError)throw Error(s.attachError);if(validFrame(s))return true;await new Promise(r=>setTimeout(r,120));}if(!alive(s))return false;throw Error(!s.attached?'LiveAvatar no entregó la transmisión.':s.playBlocked?'Safari bloqueó la reproducción.':'Transmisión conectada, pero no llegaron fotogramas.');}
@@ -69,35 +69,36 @@ async function beginOpening(s){if(!onAir(s)||!s.ready||s.openingSent||s.video.mu
 $('ecoAudioRetry').onclick=async()=>{const s=live;if(!s||!onAir(s))return;prepareAudioFromGesture();try{s.video.muted=false;await bounded(s.video.play(),4000,'Reproducción sin confirmación');if(!alive(s))return;s.playBlocked=false;hideAudioRetry();if(s.ready)await beginOpening(s);}catch{if(alive(s))message('No se pudo activar el audio en Safari. Intenta de nuevo.',true);}};
 async function speak(s,text){if(!onAir(s)||!s.ready)return;clearTimeout(autoListenTimer);s.speaking=true;s.pendingText=text;s.speechStarted=false;s.eventId=null;sayStatus(s,'Conductora hablando…');clearTimeout(s.speechTimer);s.speechTimer=setTimeout(()=>fail(s,'LiveAvatar no confirmó la lectura.'),65000);try{const id=await Promise.resolve(s.session.repeat(text));if(alive(s))s.eventId=typeof id==='string'?id:null;}catch(e){fail(s,'No se pudo reproducir la respuesta del avatar.');}}
 // Una sola sesión preparada; nunca se comparte su imagen o sonido con el público.
-function createWarmVideo(){const v=document.createElement('video');v.className='eco-warm-video';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=true;$('ecoCueScreen').insertBefore(v,$('ecoCueStandby'));return v;}
+function createWarmVideo(){const v=document.createElement('video');v.className='eco-warm-video';v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.setAttribute('muted','');v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=false;v.hidden=false;$('ecoCueScreen').insertBefore(v,$('ecoCueStandby'));return v;}
+async function warmPlayback(s){const v=s.warmVideo;if(!alive(s)||!v||s.warmPlaying)return;s.warmPlaying=true;try{v.muted=true;v.defaultMuted=true;v.hidden=false;await bounded(Promise.resolve().then(()=>v.play()),3500,'Reproducción sin confirmación');s.playBlocked=false;}catch(e){if(alive(s)){s.playBlocked=true;s.lastPlayError=e.name||'Error';}}finally{s.warmPlaying=false;}}
+async function attachWarm(s){if(!alive(s)||s.attached||s.attaching)return;s.attaching=true;const v=s.warmVideo;try{v.muted=true;v.defaultMuted=true;v.hidden=false;try{await s.session.attach(v);}catch(e){if(!v.srcObject)throw e;}if(!alive(s))return;s.attached=true;v.muted=true;observeFrames(s);sayStatus(s,'Transmisión recibida · esperando imagen');$('ecoCueStandby').hidden=true;void warmPlayback(s);}catch(e){if(alive(s)){s.lastAttachError=e.message||'No se pudo asociar la transmisión';sayStatus(s,'Recuperando transmisión…');}}finally{s.attaching=false;}}
+async function waitWarm(s){const deadline=Date.now()+35000;let nextPlay=0,nextAttach=0;while(alive(s)&&Date.now()<deadline){const now=Date.now();if(validFrame(s))return true;if(s.streamReady&&!s.attached&&!s.attaching&&now>=nextAttach){nextAttach=now+1800;void attachWarm(s);}if(s.attached&&now>=nextPlay&&s.video.paused){nextPlay=now+1400;void warmPlayback(s);}await new Promise(r=>setTimeout(r,150));}if(!alive(s))return false;throw Error(!s.streamReady?'LiveAvatar no entregó la transmisión.':!s.attached?'No se pudo asociar la transmisión al video.':s.playBlocked?'Safari no permitió reproducir la vista previa.':'La transmisión llegó, pero no se recibieron imágenes.');}
 async function prepareLive(b){
  if(prepared?.block.id===b.id)return prepared.task;
  cancelPrepared();cueError='';
  if(live&&onAir(live)){updateButtons();return false;}
  const v=createWarmVideo();const s={generation:++generation,block:b,history:[],originalNotes:b.notes||'',context:'',ready:false,speaking:false,busy:true,attached:false,video:v,warmVideo:v,status:'Conectando avatar…',micBlocked:false};
- prepared=s;updateButtons();s.task=(async()=>{try{
+ prepared=s;updateButtons();s.task=(async()=>{let phase='Comprobación del motor';try{
   if(motorState!=='ready'&&!(await connectMotor()))throw Error(motorError||'Motor no disponible.');
   if(!alive(s))return false;
   await closing;if(!alive(s))return false;
-  const sdk=await loadSDK();if(!alive(s))return false;
-  const d=await request('start',{},90000);if(!alive(s))return false;
+  phase='Carga del SDK';sayStatus(s,'Cargando conexión audiovisual…');const sdk=await loadSDK();if(!alive(s))return false;
+  phase='Solicitud de sesión';sayStatus(s,'Solicitando sesión LiveAvatar…');const d=await request('start',{},90000);if(!alive(s))return false;
   const {LiveAvatarSession,SessionEvent,AgentEventsEnum}=sdk;
   if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
   const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:{defaultMuted:true}});
   const started=AgentEventsEnum?.AVATAR_SPEAK_STARTED||'avatar.speak_started',ended=AgentEventsEnum?.AVATAR_SPEAK_ENDED||'avatar.speak_ended';
   session.on(started,e=>{if(!onAir(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;if(s.speechStarted)return;s.speechStarted=true;const box=document.getElementById('ecoSpokenBox'),output=document.getElementById('ecoSpoken');if(box&&output&&current().id===s.block.id){box.dataset.block=s.block.id;output.textContent=s.pendingText||'';box.hidden=!s.pendingText;}});
   session.on(ended,e=>{if(!onAir(s)||!s.speaking||!s.speechStarted)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;clearTimeout(s.speechTimer);remember(s,'assistant',s.pendingText);s.pendingText='';s.speaking=false;sayStatus(s,'Esperando intervención');scheduleListening(s);});
-  session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'La sesión del avatar terminó.');});
-
-  session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'La sesión del avatar terminó.');});
-  session.on(SessionEvent.SESSION_STREAM_READY,async()=>{if(!alive(s)||s.attached||s.attaching)return;s.attaching=true;try{v.hidden=false;v.muted=true;v.defaultMuted=true;await session.attach(v);if(!alive(s))return;s.attached=true;v.muted=true;observeFrames(s);sayStatus(s,'Recibiendo imagen…');await bounded(v.play(),5000,'No se pudo reproducir la vista previa');}catch(e){if(alive(s))s.attachError=e.message||'No se recibió la transmisión';}finally{s.attaching=false;}});
-  await bounded(session.start(),30000,'Tiempo de conexión agotado');if(!alive(s)){try{await session.stop();}catch{}return false;}
-  if(!(await waitVideo(s))||!alive(s))return false;s.ready=true;s.busy=false;s.status='Avatar listo · en silencio';updateButtons();return true;
- }catch(e){if(alive(s))fail(s,e.message||'Error de conexión');return false;}})();return s.task;
+  session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'LiveAvatar cerró la sesión'+(s.ready?'':' antes de recibir imágenes')+'.');});
+  session.on(SessionEvent.SESSION_STREAM_READY,()=>{if(!alive(s))return;s.streamReady=true;void attachWarm(s);});
+  phase='Conexión WebRTC';sayStatus(s,'Conectando transmisión LiveAvatar…');await bounded(session.start(),45000,'Tiempo de conexión agotado');if(!alive(s)){try{await session.stop();}catch{}return false;}
+  phase='Recepción de video';if(!(await waitWarm(s))||!alive(s))return false;s.ready=true;s.busy=false;s.status='Avatar listo · en silencio';updateButtons();return true;
+ }catch(e){if(alive(s)){console.warn('AvatarECO preparación',phase,e);fail(s,phase+': '+(e.name==='AbortError'||/operation was aborted/i.test(e.message||'')?'la operación fue interrumpida.':e.message||'Error de conexión'));}return false;}})();return s.task;
 }
 function cueSelection(i){if(launching)return false;if(!baseSelect(i))return false;const b=current();if(prepared&&prepared.block.id!==b.id)cancelPrepared();cueError='';if(b.type==='live'&&activeId!==b.id&&!live){void prepareLive(b);}updateButtons();return true;}
 selectBlock=cueSelection;
-activateBlock=function(i){if(!selectBlock(i))return;showView('production');};
+activateBlock=function(i){showView('production');if(!selectBlock(i))return;};
 function recordPrevious(next){if(!activeId||activeId===next.id)return;const old=byId(activeId);if(old&&old.type!=='video'&&!completed(old.id))record(old);}
 async function launchSelected(){
  if(launching)return;prepareAudioFromGesture();const b=current();if(activeId===b.id&&(b.type!=='live'||onAir(live)))return;
@@ -130,7 +131,7 @@ function showCueStandby(title,hint){$('ecoCueStandbyTitle').textContent=title;$(
 function resetLocalCue(){const v=$('ecoCueLocal');if(cueMediaUrl||v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load();}cueMediaUrl='';cueMediaId='';v.hidden=true;}
 function updateCueMonitor(b,s,label){const v=$('ecoCueLocal');$('ecoCueName').textContent=stepNumber(config.blocks.findIndex(x=>x.id===b.id))+' · '+b.name;
  if(b.id===activeId){resetLocalCue();showCueStandby('Bloque al aire','Selecciona el siguiente paso');return;}
- if(b.type==='live'){resetLocalCue();if(s?.block.id===b.id&&s.ready&&s.warmVideo?.srcObject){$('ecoCueStandby').hidden=true;}else showCueStandby('Avatar',label);return;}
+ if(b.type==='live'){resetLocalCue();if(s?.block.id===b.id&&s.attached&&s.warmVideo?.srcObject){$('ecoCueStandby').hidden=true;}else showCueStandby('Avatar',label);return;}
  const entry=files.get(b.id);if(!entry){resetLocalCue();showCueStandby('Video local','Falta cargar el archivo');return;}
  if(cueMediaUrl!==entry.url||cueMediaId!==b.id){resetLocalCue();cueMediaUrl=entry.url;cueMediaId=b.id;v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.hidden=false;showCueStandby('Video local','Preparando vista previa…');v.src=entry.url;v.load();}
  if(v.readyState>=2&&!v.error){v.hidden=false;$('ecoCueStandby').hidden=true;}else if(v.error)showCueStandby('Video local','No se pudo mostrar la vista previa');
