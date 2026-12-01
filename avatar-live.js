@@ -1,8 +1,8 @@
-/* AvatarECO v2.4.1 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v2.5 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
-let live=null, prepared=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve(), launching=false, cueError='', autoListenTimer=null;
+let live=null, prepared=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve(), launching=false, cueError='', autoListenTimer=null, programEnded=false;
 const baseSelect=selectBlock,baseUpdateButtons=updateButtons,baseRender=render;
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
 let motorState='checking',motorError='',connectionTask=null;
@@ -51,8 +51,8 @@ function cancelRecording(){clearTimeout(recordingTimer);if(recorder){const r=rec
 closeMic=function(){cancelRecording();baseCloseMic();};
 function disposeLive(){generation++;clearTimeout(autoListenTimer);const s=live;live=null;cancelRecording();if(s)detach(s);}
 function cancelPrepared(){const s=prepared;prepared=null;if(s)detach(s);}
-function dispose(){disposeLive();cancelPrepared();}
-stopActive=function(preserveImage=false){if(preserveImage&&live)freezeTransition();disposeLive();if(!launching)cancelPrepared();return baseStop(preserveImage);};
+function dispose(){disposeLive();cancelPrepared();programEnded=false;}
+stopActive=function(preserveImage=false){programEnded=false;if(preserveImage&&live)freezeTransition();disposeLive();if(!launching)cancelPrepared();return baseStop(preserveImage);};
 function fail(s,msg){if(!alive(s))return;if(prepared===s){cueError=msg;cancelPrepared();updateButtons();message(msg+' Pulsa Preparar de nuevo para reintentar.',true);return;}freezeTransition();disposeLive();baseCloseMic();activeId=null;mode='Avatar no disponible';clearTransition();showStandby('Avatar no disponible');renderProgram();updateButtons();message(msg+' Prepara nuevamente el diálogo.',true);}
 // Adaptación de la recepción audiovisual probada en Instructor Virtual ECO.
 // Safari puede detener un video MediaStream que está display:none.
@@ -88,7 +88,7 @@ async function prepareLive(b){
   if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
   const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:{defaultMuted:true}});
   const started=AgentEventsEnum?.AVATAR_SPEAK_STARTED||'avatar.speak_started',ended=AgentEventsEnum?.AVATAR_SPEAK_ENDED||'avatar.speak_ended';
-  session.on(started,e=>{if(!onAir(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;if(s.speechStarted)return;s.speechStarted=true;const box=document.getElementById('ecoSpokenBox'),output=document.getElementById('ecoSpoken');if(box&&output&&current().id===s.block.id){box.dataset.block=s.block.id;output.textContent=s.pendingText||'';box.hidden=!s.pendingText;}});
+  session.on(started,e=>{if(!onAir(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;if(s.speechStarted)return;s.speechStarted=true;const box=document.getElementById('ecoSpokenBox'),output=document.getElementById('ecoSpoken');if(box&&output){box.dataset.block=s.block.id;output.textContent=s.pendingText||'';box.hidden=!s.pendingText;}});
   session.on(ended,e=>{if(!onAir(s)||!s.speaking||!s.speechStarted)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;clearTimeout(s.speechTimer);remember(s,'assistant',s.pendingText);s.pendingText='';s.speaking=false;sayStatus(s,'Esperando intervención');scheduleListening(s);});
   session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'LiveAvatar cerró la sesión'+(s.ready?'':' antes de recibir imágenes')+'.');});
   session.on(SessionEvent.SESSION_STREAM_READY,()=>{if(!alive(s))return;s.streamReady=true;void attachWarm(s);});
@@ -96,7 +96,7 @@ async function prepareLive(b){
   phase='Recepción de video';if(!(await waitWarm(s))||!alive(s))return false;s.ready=true;s.busy=false;s.status='Avatar listo · en silencio';updateButtons();return true;
  }catch(e){if(alive(s)){console.warn('AvatarECO preparación',phase,e);fail(s,phase+': '+(e.name==='AbortError'||/operation was aborted/i.test(e.message||'')?'la operación fue interrumpida.':e.message||'Error de conexión'));}return false;}})();return s.task;
 }
-function cueSelection(i){if(launching)return false;if(!baseSelect(i))return false;const b=current();if(prepared&&prepared.block.id!==b.id)cancelPrepared();cueError='';if(b.type==='live'&&activeId!==b.id&&!live){void prepareLive(b);}updateButtons();return true;}
+function cueSelection(i){if(launching)return false;programEnded=false;if(!baseSelect(i))return false;const b=current();if(prepared&&prepared.block.id!==b.id)cancelPrepared();cueError='';if(b.type==='live'&&activeId!==b.id&&!live){void prepareLive(b);}updateButtons();return true;}
 selectBlock=cueSelection;
 activateBlock=function(i){showView('production');if(!selectBlock(i))return;};
 function recordPrevious(next){if(!activeId||activeId===next.id)return;const old=byId(activeId);if(old&&old.type!=='video'&&!completed(old.id))record(old);}
@@ -104,7 +104,7 @@ async function launchSelected(){
  if(launching)return;prepareAudioFromGesture();const b=current();if(activeId===b.id&&(b.type!=='live'||onAir(live)))return;
  if(hasMedia(b)&&!files.has(b.id)){message('Carga el video de este bloque antes de lanzarlo.',true);return;}
  if(b.type==='live'&&(!prepared||prepared.block.id!==b.id||!prepared.ready)&&!live){if(!prepared)void prepareLive(b);return;}
- launching=true;updateButtons();try{
+ launching=true;let launched=false;updateButtons();try{
   // Si el bloque previo es un diálogo, no se abre una segunda sesión facturable.
   if(b.type==='live'&&live&&!prepared){recordPrevious(b);stopActive(true);if(!(await prepareLive(b)))return;}
   if(current().id!==b.id)return;
@@ -116,45 +116,48 @@ async function launchSelected(){
    // La sesión sigue adjunta al reproductor de preparación, siempre silenciado.
    // El reproductor al aire usa la misma pista WebRTC; no inicia una segunda sesión.
    render();sayStatus(s,'Lanzando avatar…');await playLive(s);if(!alive(s))return;
-   if(!(await waitVideo(s))||!onAir(s))return;s.ready=true;s.busy=false;reveal(s);updateButtons();
+   if(!(await waitVideo(s))||!onAir(s))return;s.ready=true;s.busy=false;reveal(s);launched=true;updateButtons();
    if(v.muted||v.paused){showAudioRetry(s);sayStatus(s,'Imagen al aire · activa el sonido');}else await beginOpening(s);
   }else{
    cancelPrepared();recordPrevious(b);if(activeId&&activeId!==b.id)stopActive(true);
-   await baseExecute();
+   await baseExecute();launched=activeId===b.id&&(mode==='Reproduciendo'||mode==='Escucha en bucle'||mode.startsWith('Video finalizado'));
   }
- }catch(e){if(live&&onAir(live))fail(live,e.message||'No se pudo lanzar');else message(e.message||'No se pudo lanzar',true);}finally{launching=false;updateButtons();}
+ }catch(e){if(live&&onAir(live))fail(live,e.message||'No se pudo lanzar');else message(e.message||'No se pudo lanzar',true);}finally{launching=false;if(launched&&activeId===b.id){const next=config.blocks.findIndex(x=>x.id===b.id)+1;if(next<config.blocks.length){cueSelection(next);}else{programEnded=true;updateButtons();}}else updateButtons();}
 }
 execute=launchSelected;
 $('ecoLaunch').onclick=launchSelected;
-let cueMediaUrl='',cueMediaId='';
+let cueMediaUrl='',cueMediaId='',cueLoadEpoch=0;
+function drawCueFrame(v){const canvas=$('ecoCueFrame');if(v.readyState<2||!v.videoWidth||!v.videoHeight)return false;try{canvas.width=v.videoWidth;canvas.height=v.videoHeight;canvas.getContext('2d',{alpha:false}).drawImage(v,0,0);canvas.hidden=false;v.hidden=true;$('ecoCueStandby').hidden=true;return true;}catch{return false;}}
+function loadCueFrame(v,id,epoch){const valid=()=>epoch===cueLoadEpoch&&cueMediaId===id&&current().id===id&&id!==activeId;const freeze=()=>{if(!valid()||v.readyState<2)return false;v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}return true;};if(freeze())return;let done=false;const finish=()=>{if(done||!valid())return;if(freeze())done=true;};v.addEventListener('loadeddata',finish,{once:true});v.addEventListener('seeked',finish,{once:true});v.addEventListener('playing',finish,{once:true});v.addEventListener('loadedmetadata',()=>{if(valid()&&v.readyState<2){try{v.currentTime=Math.min(.08,Number.isFinite(v.duration)?v.duration/2:.08);}catch{}}},{once:true});setTimeout(()=>{if(!valid()||done||freeze())return;v.muted=true;Promise.resolve().then(()=>v.play()).then(finish).catch(()=>{if(valid()&&!done)showCueStandby('Video local','Esperando fotograma del archivo…');});},1200);}
 function showCueStandby(title,hint){$('ecoCueStandbyTitle').textContent=title;$('ecoCueStandbyHint').textContent=hint;$('ecoCueStandby').hidden=false;}
-function resetLocalCue(){const v=$('ecoCueLocal');if(cueMediaUrl||v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load();}cueMediaUrl='';cueMediaId='';v.hidden=true;}
+function resetLocalCue(){const v=$('ecoCueLocal');if(cueMediaUrl||v.hasAttribute('src')){cueLoadEpoch++;v.pause();v.removeAttribute('src');v.load();}cueMediaUrl='';cueMediaId='';v.hidden=true;$('ecoCueFrame').hidden=true;}
 function updateCueMonitor(b,s,label){const v=$('ecoCueLocal');$('ecoCueName').textContent=stepNumber(config.blocks.findIndex(x=>x.id===b.id))+' · '+b.name;
- if(b.id===activeId){resetLocalCue();showCueStandby('Bloque al aire','Selecciona el siguiente paso');return;}
+ if(b.id===activeId){resetLocalCue();if(programEnded){$('ecoCueName').textContent='Fin del programa';showCueStandby('Fin del programa','No hay más escenas');}else showCueStandby('Bloque al aire','Selecciona el siguiente paso');return;}
  if(b.type==='live'){resetLocalCue();if(s?.block.id===b.id&&s.attached&&s.warmVideo?.srcObject){$('ecoCueStandby').hidden=true;}else showCueStandby('Avatar',label);return;}
  const entry=files.get(b.id);if(!entry){resetLocalCue();showCueStandby('Video local','Falta cargar el archivo');return;}
- if(cueMediaUrl!==entry.url||cueMediaId!==b.id){resetLocalCue();cueMediaUrl=entry.url;cueMediaId=b.id;v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.hidden=false;showCueStandby('Video local','Preparando vista previa…');v.src=entry.url;v.load();}
- if(v.readyState>=2&&!v.error){v.hidden=false;$('ecoCueStandby').hidden=true;}else if(v.error)showCueStandby('Video local','No se pudo mostrar la vista previa');
+ if(cueMediaUrl!==entry.url||cueMediaId!==b.id){resetLocalCue();cueMediaUrl=entry.url;cueMediaId=b.id;v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.hidden=false;showCueStandby('Video local','Preparando vista previa…');v.src=entry.url;v.load();loadCueFrame(v,b.id,++cueLoadEpoch);}
+ if(v.readyState>=2&&!v.error){if($('ecoCueFrame').hidden&&!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}}else if(v.error)showCueStandby('Video local','No se pudo mostrar la vista previa');
 }
-$('ecoCueLocal').addEventListener('loadeddata',()=>{const b=current(),v=$('ecoCueLocal');if(cueMediaId===b.id&&v.readyState>=2&&b.id!==activeId){v.pause();v.hidden=false;$('ecoCueStandby').hidden=true;}});
+$('ecoCueLocal').addEventListener('loadeddata',()=>{const b=current(),v=$('ecoCueLocal');if(cueMediaId===b.id&&v.readyState>=2&&b.id!==activeId){v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}}});
 $('ecoCueLocal').addEventListener('error',()=>{if(cueMediaId===current().id)showCueStandby('Video local','Vista previa no disponible');});
 function updateCue(){
  const b=current(),on=activeId?byId(activeId):null,s=prepared,idx=config.blocks.findIndex(x=>x.id===b.id);
+ $('ecoAirScreen').classList.toggle('air-black',!on&&!transitionFrame);
  $('ecoOnAir').textContent=on?stepNumber(config.blocks.findIndex(x=>x.id===on.id))+' · '+on.name:'Sin bloque al aire';
  let label='Listo para lanzar',disabled=launching||b.id===activeId&&(!live||onAir(live)),text='LANZAR BLOQUE '+stepNumber(idx);
  if(hasMedia(b)&&!files.has(b.id)){label='Falta cargar el video';disabled=true;}
  if(b.type==='live'&&b.id!==activeId){if(s?.block.id===b.id){label=s.status;disabled=launching||!s.ready;}else if(live){label='Listo · se conectará al lanzar';disabled=launching;}else{label=cueError||'Preparar avatar';text='PREPARAR DE NUEVO';disabled=launching;}}
- if(on?.id===b.id&&(!live||onAir(live))){label='Bloque al aire';text='AL AIRE';}
+ if(on?.id===b.id&&(!live||onAir(live))){label=programEnded?'Fin del programa':'Bloque al aire';text=programEnded?'PROGRAMA FINALIZADO':'AL AIRE';}
  $('ecoCueStatus').textContent=label;$('ecoLaunch').textContent=text;$('ecoLaunch').disabled=disabled;
  $('ecoWarmState').textContent=s?.status||'';updateCueMonitor(b,s,label);
 }
 updateButtons=function(){baseUpdateButtons();updateCue();};
-render=function(){baseRender();if(live&&current().id===live.block.id)renderConversation(live);else if(current().type==='live')$('ecoConversation').textContent='La conversación aparecerá al lanzar este diálogo.';};
+render=function(){baseRender();const s=live;if(onAir(s)){$('ecoConversationPanel').hidden=false;$('ecoConversationTitle').textContent='Conversación al aire · '+s.block.name;renderConversation(s);if(s.pendingText){$('ecoSpokenBox').hidden=false;$('ecoSpokenBox').dataset.block=s.block.id;$('ecoSpoken').textContent=s.pendingText;}}else{$('ecoConversationTitle').textContent='Conversación en vivo';if(current().type==='live')$('ecoConversation').textContent='La conversación aparecerá al lanzar este diálogo.';}};
 function scheduleListening(s,delay=250){clearTimeout(autoListenTimer);if(!onAir(s)||s.micBlocked)return;autoListenTimer=setTimeout(()=>{if(onAir(s)&&!s.micBlocked&&!s.speaking&&!s.busy&&!recorder)void recordVoice(s);},delay);}
 // Captura por turnos: misma estrategia MediaRecorder + muestras PCM del instructor ECO.
 // El micrófono preparado no se destruye al terminar un turno; solo se silencia.
 function asBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(blob);});}
-function renderConversation(s){const root=$('ecoConversation');if(!root||!onAir(s)||current().id!==s.block.id)return;root.replaceChildren();if(!s.history.length){const p=document.createElement('p');p.className='muted';p.textContent='Aquí aparecerá la conversación del bloque.';root.append(p);return;}for(const turn of s.history){const item=document.createElement('div');item.className='dialog-turn '+(turn.role==='assistant'?'host':'guest');const label=document.createElement('strong');label.textContent=turn.role==='assistant'?'Conductora':s.block.name.replace(/^Diálogo con /i,'');const p=document.createElement('p');p.textContent=turn.content;item.append(label,p);root.append(item);}root.scrollTop=root.scrollHeight;}
+function renderConversation(s){const root=$('ecoConversation');if(!root||!onAir(s))return;root.replaceChildren();if(!s.history.length){const p=document.createElement('p');p.className='muted';p.textContent='Aquí aparecerá la conversación del bloque.';root.append(p);return;}for(const turn of s.history){const item=document.createElement('div');item.className='dialog-turn '+(turn.role==='assistant'?'host':'guest');const label=document.createElement('strong');label.textContent=turn.role==='assistant'?'Conductora':s.block.name.replace(/^Diálogo con /i,'');const p=document.createElement('p');p.textContent=turn.content;item.append(label,p);root.append(item);}root.scrollTop=root.scrollHeight;}
 function paintMeter(level=0){const bars=$('ecoWave')?.children||[];for(let i=0;i<bars.length;i++){const taper=1-Math.abs(i-(bars.length-1)/2)/(bars.length*.68);bars[i].style.transform='scaleY('+Math.max(.12,Math.min(1,.12+Math.sqrt(level)*3*taper))+')';}}
 function stopMeter(r){clearTimeout(r.readyTimer);r.readyTimer=null;if(r.meter){const m=r.meter;r.meter=null;if(m.frame!=null)cancelAnimationFrame(m.frame);for(const node of [m.source,m.analyser,m.silent])try{node.disconnect();}catch{}}paintMeter();}
 function releaseRecording(r){stopMeter(r);clearTimeout(r.endTimer);if(r.stream){if(r.stream===micReserve)r.stream.getAudioTracks().forEach(t=>{t.enabled=false;});else r.stream.getTracks().forEach(t=>t.stop());r.stream=null;}if(r.s&&alive(r.s)){r.s.video.muted=false;}}
