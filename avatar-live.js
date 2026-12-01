@@ -1,14 +1,17 @@
-/* AvatarECO v1.5 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v1.5.1 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
 let live=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve();
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
 let authPopup=null,peer=null,peerOrigin='',nonce='',pending=new Map(),sequence=0,readyTimer=null;
-try{endpointField.value=localStorage.getItem('AvatarECO.backend')||'';}catch{}
+const CORPORATE_ENDPOINT="https://script.google.com/a/macros/gocsa.com.mx/s/AKfycbwI2KIFH-JhVWB9bkjvV9WfeI42nEfXzNIePXQ3PybCz5BNA5kg8Z1cKYMkoZsn9Q7b/exec";
+endpointField.value=CORPORATE_ENDPOINT;
+endpointField.readOnly=true;
+try{localStorage.setItem('AvatarECO.backend',CORPORATE_ENDPOINT);}catch{}
 function resetRelay(){clearTimeout(readyTimer);for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('Conexión corporativa reiniciada.'));}pending.clear();peer=null;peerOrigin='';nonce='';if(authPopup&&!authPopup.closed){try{authPopup.close();}catch{}}authPopup=null;}
 endpointField.addEventListener('change',()=>{resetRelay();try{localStorage.setItem('AvatarECO.backend',endpointField.value.trim());}catch{}status.textContent='Pulsa Conectar cuenta corporativa.';});
-function endpoint(){const u=new URL(endpointField.value.trim());if(u.origin!=='https://script.google.com'||!/^\/macros\/(?:a\/[^/]+\/)?s\/[\w-]+\/exec$/.test(u.pathname)||u.search||u.hash)throw Error('Introduce la URL /exec del motor de Apps Script.');return u.href;}
+function endpoint(){const u=new URL(CORPORATE_ENDPOINT);if(u.origin!=='https://script.google.com'||!/^\/macros\/(?:a\/[^/]+\/)?s\/[\w-]+\/exec$/.test(u.pathname)||u.search||u.hash)throw Error('Introduce la URL /exec del motor de Apps Script.');return u.href;}
 function credentials(){const url=endpoint();if(!authPopup||authPopup.closed||!peer||!nonce)throw Error('Pulsa Conectar cuenta corporativa en Preparar guion y videos.');return {url,peer,origin:peerOrigin,nonce};}
 function request(action,data={},auth=credentials(),ms=60000){return new Promise((resolve,reject)=>{if(!authPopup||authPopup.closed||auth.peer!==peer||auth.nonce!==nonce){reject(Error('Reconecta tu cuenta corporativa.'));return;}const id=String(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(Error('Tiempo de espera del motor agotado.'));},ms);pending.set(id,{resolve,reject,timer});try{auth.peer.postMessage({eco:'request',nonce:auth.nonce,id,payload:{action,...data}},auth.origin);}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}});}
 function trustedOrigin(origin){try{const u=new URL(origin);return u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||/^[a-z0-9-]+-script\.googleusercontent\.com$/.test(u.hostname));}catch{return false;}}
