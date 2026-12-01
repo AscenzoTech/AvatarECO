@@ -1,25 +1,34 @@
-/* AvatarECO v1.7 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v1.9 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
 let live=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve();
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
-let authPopup=null,peer=null,peerOrigin='',nonce='',pending=new Map(),sequence=0,readyTimer=null;
+let authPopup=null,peer=null,peerOrigin='',nonce='',pending=new Map(),sequence=0,readyTimer=null,authPromise=null,resolveAuth=null,rejectAuth=null;
 const CORPORATE_ENDPOINT="https://script.google.com/a/macros/gocsa.com.mx/s/AKfycbwI2KIFH-JhVWB9bkjvV9WfeI42nEfXzNIePXQ3PybCz5BNA5kg8Z1cKYMkoZsn9Q7b/exec";
 endpointField.value=CORPORATE_ENDPOINT;
 endpointField.readOnly=true;
-try{localStorage.setItem('AvatarECO.backend',CORPORATE_ENDPOINT);}catch{}
-function resetRelay(){clearTimeout(readyTimer);for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('Conexión corporativa reiniciada.'));}pending.clear();peer=null;peerOrigin='';nonce='';if(authPopup&&!authPopup.closed){try{authPopup.close();}catch{}}authPopup=null;}
-endpointField.addEventListener('change',()=>{resetRelay();try{localStorage.setItem('AvatarECO.backend',endpointField.value.trim());}catch{}status.textContent='Pulsa Conectar cuenta corporativa.';});
-function endpoint(){const u=new URL(CORPORATE_ENDPOINT);if(u.origin!=='https://script.google.com'||!/^\/(?:a\/macros\/gocsa\.com\.mx\/|macros\/)s\/[\w-]+\/exec$/.test(u.pathname)||u.search||u.hash)throw Error('Introduce la URL /exec del motor de Apps Script.');return u.href;}
-function credentials(){const url=endpoint();if(!authPopup||authPopup.closed||!peer||!nonce)throw Error('Pulsa Conectar cuenta corporativa en Preparar guion y videos.');return {url,peer,origin:peerOrigin,nonce};}
-function request(action,data={},auth=credentials(),ms=60000){return new Promise((resolve,reject)=>{if(!authPopup||authPopup.closed||auth.peer!==peer||auth.nonce!==nonce){reject(Error('Reconecta tu cuenta corporativa.'));return;}const id=String(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(Error('Tiempo de espera del motor agotado.'));},ms);pending.set(id,{resolve,reject,timer});try{auth.peer.postMessage({eco:'request',nonce:auth.nonce,id,payload:{action,...data}},auth.origin);}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}});}
+function statusText(text,retry=false){status.textContent=text;check.hidden=!retry;check.disabled=false;}
+function resetRelay(){clearTimeout(readyTimer);if(rejectAuth)rejectAuth(Error('Conexión corporativa reiniciada.'));resolveAuth=null;rejectAuth=null;authPromise=null;for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('Conexión corporativa reiniciada.'));}pending.clear();peer=null;peerOrigin='';nonce='';if(authPopup&&!authPopup.closed){try{authPopup.close();}catch{}}authPopup=null;}
+function endpoint(){const u=new URL(CORPORATE_ENDPOINT);if(u.origin!=='https://script.google.com'||!/^\/(?:a\/macros\/gocsa\.com\.mx\/|macros\/)s\/[\w-]+\/exec$/.test(u.pathname)||u.search||u.hash)throw Error('La dirección del motor corporativo no es válida.');return u.href;}
+function credentials(){if(!authPopup||authPopup.closed||!peer||!nonce)throw Error('La conexión corporativa no está disponible.');return {url:endpoint(),peer,origin:peerOrigin,nonce};}
+function request(action,data={},auth=credentials(),ms=60000){return new Promise((resolve,reject)=>{if(!authPopup||authPopup.closed||auth.peer!==peer||auth.nonce!==nonce){reject(Error('Se cerró la conexión corporativa. Selecciona el diálogo otra vez.'));return;}const id=String(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(Error('Tiempo de espera del motor agotado.'));},ms);pending.set(id,{resolve,reject,timer});try{auth.peer.postMessage({eco:'request',nonce:auth.nonce,id,payload:{action,...data}},auth.origin);}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}});}
 function trustedOrigin(origin){try{const u=new URL(origin);return u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||/^[a-z0-9-]+-script\.googleusercontent\.com$/.test(u.hostname));}catch{return false;}}
-window.addEventListener('message',async e=>{const d=e.data;if(!d||!nonce||d.nonce!==nonce||!trustedOrigin(e.origin)||!authPopup)return;let sourceOK=false;try{sourceOK=e.source===authPopup||e.source?.top===authPopup;}catch{}if(!sourceOK)return;
- if(d.eco==='ready'){if(peer===e.source&&peerOrigin===e.origin)return;peer=e.source;peerOrigin=e.origin;clearTimeout(readyTimer);status.textContent='Cuenta conectada. Configurando avatar y voz…';try{const result=await request('check',{},credentials(),90000);status.textContent='Conectado · '+result.avatar+' · '+result.voice;check.textContent='Reconectar cuenta corporativa';}catch(err){status.textContent='No se pudo configurar: '+err.message;}finally{check.disabled=false;}return;}
+window.addEventListener('message',e=>{const d=e.data;if(!d||!nonce||d.nonce!==nonce||!trustedOrigin(e.origin)||!authPopup)return;let sourceOK=false;try{sourceOK=e.source===authPopup||e.source?.top===authPopup;}catch{}if(!sourceOK)return;
+ if(d.eco==='ready'){if(peer&&peer!==e.source)return;peer=e.source;peerOrigin=e.origin;clearTimeout(readyTimer);statusText('Cuenta corporativa conectada · Avatar en espera');const done=resolveAuth;resolveAuth=null;rejectAuth=null;authPromise=null;if(done)done(credentials());try{window.focus();}catch{}return;}
  if(d.eco==='response'&&e.source===peer&&e.origin===peerOrigin){const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.data?.ok)p.resolve(d.data);else p.reject(Error(d.data?.error||'Solicitud rechazada'));}
 });
-check.onclick=()=>{try{const url=new URL(endpoint());resetRelay();nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');url.searchParams.set('eco',nonce);authPopup=window.open(url.href,'AvatarECOAuth','popup,width=540,height=420');if(!authPopup)throw Error('Permite ventanas emergentes en el navegador.');status.textContent='Abre o confirma tu cuenta corporativa en la ventana de conexión.';check.disabled=true;readyTimer=setTimeout(()=>{if(!peer){check.disabled=false;status.textContent='No se confirmó la conexión. Revisa la ventana y el acceso corporativo; vuelve a intentar.';}},45000);}catch(err){check.disabled=false;status.textContent=err.message;}};
+function ensureConnected({automatic=false}={}){
+ try{if(authPopup&&!authPopup.closed&&peer)return Promise.resolve(credentials());if(authPopup&&!authPopup.closed&&authPromise)return authPromise;resetRelay();const url=new URL(endpoint());nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');url.searchParams.set('eco',nonce);
+ authPopup=window.open(url.href,'AvatarECOAuth','popup,width=540,height=420');
+ if(!authPopup||authPopup.closed){resetRelay();statusText(automatic?'Conexión automática al iniciar el primer diálogo · Avatar apagado':'Safari bloqueó la ventana de Google. Permite ventanas emergentes y vuelve a seleccionar el diálogo.',!automatic);return Promise.reject(Error('El navegador bloqueó la ventana de conexión de Google.'));}
+ authPromise=new Promise((resolve,reject)=>{resolveAuth=resolve;rejectAuth=reject;});const result=authPromise;
+ statusText('Verificando sesión corporativa · Avatar apagado');
+ readyTimer=setTimeout(()=>{if(peer)return;const reject=rejectAuth;resolveAuth=null;rejectAuth=null;authPromise=null;statusText('No se confirmó la sesión. Revisa la ventana de Google y selecciona nuevamente el diálogo.',true);if(reject)reject(Error('No se confirmó la sesión de Google.'));},90000);
+ return result;
+ }catch(err){statusText('No se pudo conectar: '+err.message,true);return Promise.reject(err);}
+}
+check.onclick=()=>{ensureConnected().catch(()=>{});};
 window.addEventListener('pagehide',()=>{if(authPopup&&!authPopup.closed){try{authPopup.close();}catch{}}});
 function alive(s){return live===s&&s.generation===generation&&activeId===s.block.id;}
 function sayStatus(s,t,error=false){if(!alive(s))return;mode=t;updateButtons();message(t,error);}
@@ -36,15 +45,17 @@ function reveal(s){if(!alive(s))return;s.video.hidden=false;if(s.video===$('prev
 async function speak(s,text){if(!alive(s)||!s.ready)return;s.speaking=true;s.pendingText=text;s.speechStarted=false;s.eventId=null;sayStatus(s,'Conductora hablando…');clearTimeout(s.speechTimer);s.speechTimer=setTimeout(()=>fail(s,'LiveAvatar no confirmó la lectura.'),65000);try{const id=await Promise.resolve(s.session.repeat(text));if(alive(s))s.eventId=id||null;}catch(e){fail(s,'No se pudo reproducir la respuesta del avatar.');}}
 async function startLive(b){
  if(live&&alive(live)){if(live.ready){try{await live.video.play();live.video.muted=false;}catch{message('El navegador bloquea el audio. Reintenta con un clic.',true);}}return;}
- let auth;try{auth=credentials();}catch(e){await baseExecute();message(e.message+' Configura la conexión IA en Preparar guion y videos.',true);return;}
  // Conservar último fotograma; producción manda sobre cualquier resultado atrasado.
  if(activeId!==b.id){baseStop(true);activeId=b.id;}
- const s={generation:++generation,block:b,auth,history:[],originalNotes:b.notes||'',context:buildPrompt(selected),ready:false,speaking:false,busy:true,attached:false,video:getVideo()};
+ const s={generation:++generation,block:b,auth:null,history:[],originalNotes:b.notes||'',context:buildPrompt(selected),ready:false,speaking:false,busy:true,attached:false,video:getVideo()};
  live=s;mode='Conectando avatar…';renderProgram();updateButtons();refreshContext();message('Preparando sesión de avatar; micrófono cerrado.');
  try{
-  await closing; if(!alive(s))return;
+  // Llamar antes del primer await para conservar la activación del clic en Safari.
+  const auth=await ensureConnected();if(!alive(s))return;s.auth=auth;
+  message('Preparando sesión del avatar…');
+  await closing;if(!alive(s))return;
   const sdk=await loadSDK();if(!alive(s))return;
-  const d=await request('start',{},auth,30000);if(!alive(s))return;
+  const d=await request('start',{},auth,90000);if(!alive(s))return;
   const {LiveAvatarSession,SessionEvent,AgentEventsEnum}=sdk;
   if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
   const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:{defaultMuted:true}});
@@ -65,8 +76,10 @@ async function sendTurn(s,data){if(!alive(s)||!s.ready)return;s.busy=true;saySta
 function finishRecording(){const r=recorder;if(!r)return;clearTimeout(recordingTimer);recorder=null;try{if(r.media.state!=='inactive')r.media.stop();}catch{}baseCloseMic();if(alive(r.s)){r.s.busy=true;sayStatus(r.s,'Procesando intervención…');}}
 async function recordVoice(s){if(!alive(s)||!s.ready||s.speaking||s.busy)return;if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){sayStatus(s,'El navegador no admite grabación de audio.',true);return;}s.busy=true;updateButtons();let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});if(!alive(s)){stream.getTracks().forEach(t=>t.stop());return;}const mime=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg;codecs=opus'].find(x=>MediaRecorder.isTypeSupported(x));const media=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);const r={s,media,chunks:[],cancelled:false};recorder=r;micStream=stream;media.ondataavailable=e=>{if(e.data.size)r.chunks.push(e.data);};media.onstop=async()=>{if(r.cancelled||!alive(s))return;try{const blob=new Blob(r.chunks,{type:media.mimeType||mime||'audio/webm'});if(blob.size<100){s.busy=false;sayStatus(s,'No se detectó audio.');return;}await sendTurn(s,{audio:await asBase64(blob),mime:blob.type});}catch(e){if(alive(s)){s.busy=false;sayStatus(s,'Error al preparar audio.',true);}}};media.onerror=()=>{if(alive(s)){closeMic();s.busy=false;sayStatus(s,'Error de grabación.',true);}};media.start();s.busy=false;recordingTimer=setTimeout(finishRecording,30000);sayStatus(s,'Escuchando · cierra el micrófono para responder');}catch(e){stream?.getTracks().forEach(t=>t.stop());if(alive(s)){s.busy=false;closeMic();sayStatus(s,'No se pudo abrir el micrófono. Revisa permisos.',true);}}}
 toggleMic=async function(){if(!live||!alive(live))return baseMic();if(recorder)return finishRecording();return recordVoice(live);};
-updateMic=function(){baseUpdateMic();if(live&&alive(live)){const s=live;$('micToggle').disabled=!s.ready||s.speaking||s.busy&&!recorder;$('micState').textContent=recorder?'Micrófono abierto · grabando':s.speaking?'Conductora hablando':s.busy?'Procesando…':'Micrófono cerrado';}};
+updateMic=function(){baseUpdateMic();if(current().type==='live'&&(!live||!alive(live))){$('micToggle').disabled=true;return;}if(live&&alive(live)){const s=live;$('micToggle').disabled=!s.ready||s.speaking||s.busy&&!recorder;$('micState').textContent=recorder?'Micrófono abierto · grabando':s.speaking?'Conductora hablando':s.busy?'Procesando…':'Micrófono cerrado';}};
 $('micToggle').onclick=toggleMic;
 window.addEventListener('beforeunload',dispose);
 updateButtons();
+// Solo autenticación de Google; no se solicita ningún token ni se inicia LiveAvatar al abrir.
+ensureConnected({automatic:true}).catch(()=>{});
 })();
