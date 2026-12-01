@@ -1,4 +1,4 @@
-/* AvatarECO v1.5.1 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v1.7 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -23,7 +23,7 @@ check.onclick=()=>{try{const url=new URL(endpoint());resetRelay();nonce=Array.fr
 window.addEventListener('pagehide',()=>{if(authPopup&&!authPopup.closed){try{authPopup.close();}catch{}}});
 function alive(s){return live===s&&s.generation===generation&&activeId===s.block.id;}
 function sayStatus(s,t,error=false){if(!alive(s))return;mode=t;updateButtons();message(t,error);}
-function remember(s,role,content){s.history.push({role,content});s.block.notes=(s.originalNotes?s.originalNotes+'\n':'')+s.history.map(h=>(h.role==='assistant'?'Conductora: ':'Participante: ')+h.content).join('\n');refreshContext();}
+function remember(s,role,content){s.history.push({role,content});s.block.notes=(s.originalNotes?s.originalNotes+'\n':'')+s.history.map(h=>(h.role==='assistant'?'Conductora: ':'Participante: ')+h.content).join('\n');if(activeId===s.block.id&&current().id===s.block.id)$('notes').value=s.block.notes;refreshContext();}
 function loadSDK(){if(!sdkPromise)sdkPromise=import('https://esm.sh/@heygen/liveavatar-web-sdk@0.0.20?bundle').catch(e=>{sdkPromise=null;throw e;});return sdkPromise;}
 function detach(s){if(!s)return;clearTimeout(s.timer);clearTimeout(s.speechTimer);s.ready=false;s.video?.pause();if(s.video){s.video.srcObject=null;s.video.hidden=true;}if(s.session){const session=s.session;closing=closing.catch(()=>{}).then(async()=>{try{await session.stop();}catch{}});}}
 function cancelRecording(){clearTimeout(recordingTimer);if(recorder){const r=recorder;recorder=null;r.cancelled=true;try{if(r.media.state!=='inactive')r.media.stop();}catch{}}}
@@ -49,7 +49,7 @@ async function startLive(b){
   if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
   const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:{defaultMuted:true}});
   const started=AgentEventsEnum?.AVATAR_SPEAK_STARTED||'avatar.speak_started',ended=AgentEventsEnum?.AVATAR_SPEAK_ENDED||'avatar.speak_ended';
-  session.on(started,e=>{if(!alive(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;s.speechStarted=true;});
+  session.on(started,e=>{if(!alive(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;s.speechStarted=true;const box=document.getElementById('ecoSpokenBox'),output=document.getElementById('ecoSpoken');if(box&&output){box.dataset.block=s.block.id;output.textContent=s.pendingText||'';box.hidden=!s.pendingText;}});
   session.on(ended,e=>{if(!alive(s)||!s.speaking||!s.speechStarted)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;clearTimeout(s.speechTimer);remember(s,'assistant',s.pendingText);s.pendingText='';s.speaking=false;sayStatus(s,'Esperando intervención · abre el micrófono');});
   session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'La sesión del avatar terminó.');});
   session.on(SessionEvent.SESSION_STREAM_READY,async()=>{if(!alive(s)||s.attached)return;try{s.video.muted=false;s.video.defaultMuted=false;s.video.playsInline=true;await session.attach(s.video);if(!alive(s))return;s.attached=true;await s.video.play();}catch(e){if(alive(s))message('Audio/video bloqueado por el navegador. Selecciona de nuevo el diálogo.',true);}});
