@@ -1,9 +1,14 @@
-/* AvatarECO v2.7 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v2.7.1 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
 let live=null, prepared=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve(), launching=false, cueError='', autoListenTimer=null, programEnded=false;
-const baseSelect=selectBlock,baseUpdateButtons=updateButtons,baseRender=render;
+const baseSelect=selectBlock,baseUpdateButtons=updateButtons,baseRender=render,baseById=byId;
+let manualBlock=null,manualCue=false,closingCount=0,closeWarning='';
+byId=function(id){return manualBlock?.id===id?manualBlock:baseById(id);};
+function cueBlock(){return manualCue&&manualBlock?manualBlock:current();}
+function cueTitle(b){return b.manual?'Improvisación · LiveAvatar':stepNumber(config.blocks.findIndex(x=>x.id===b.id))+' · '+b.name;}
+function dialogueContext(b){if(!b.manual)return buildPrompt(config.blocks.findIndex(x=>x.id===b.id));const i=Math.max(0,config.blocks.findIndex(x=>x.id===b.anchorId));return buildPrompt(i)+'\n\n# INTERVENCIÓN IMPROVISADA AUTORIZADA POR PRODUCCIÓN\nEsta intervención es independiente del programa. No ejecutes la apertura ni las instrucciones específicas de diálogo del bloque de referencia; solo usa su contexto. La apertura será breve: «Adelante, los escucho». Responde o formula preguntas pertinentes según lo que diga el público. No atribuyas intervenciones no confirmadas, no cierres el evento, no anuncies ni avances escenas. El operador controla cuándo termina la improvisación.';}
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
 let motorState='checking',motorError='',connectionTask=null,motorVersion='',silenceMs=1200;
 try{const v=Number(localStorage.getItem('AvatarECO.silenceMs'));if([800,1200,1600,2000,2500].includes(v))silenceMs=v;}catch{}
@@ -49,12 +54,12 @@ function onAir(s){return !!s&&live===s&&activeId===s.block.id;}
 function sayStatus(s,t,error=false){if(!alive(s))return;if(prepared===s){s.status=t;updateButtons();return;}mode=t;updateButtons();message(t,error);}
 function remember(s,role,content){s.history.push({role,content});renderConversation(s);s.block.notes=(s.originalNotes?s.originalNotes+'\n':'')+s.history.map(h=>(h.role==='assistant'?'Conductora: ':'Participante: ')+h.content).join('\n');if(activeId===s.block.id&&current().id===s.block.id)$('notes').value=s.block.notes;refreshContext();}
 function loadSDK(){if(!sdkPromise)sdkPromise=import('https://esm.sh/@heygen/liveavatar-web-sdk@0.0.20?bundle').catch(e=>{sdkPromise=null;throw e;});return sdkPromise;}
-function detach(s){if(!s)return;stopNativeMeter(s);clearTimeout(s.nativeWait);if(s.engine==='native'){try{void Promise.resolve(s.session?.voiceChat?.mute()).catch(()=>{});}catch{}}clearTimeout(s.timer);clearTimeout(s.speechTimer);clearInterval(s.videoWatch);s.ready=false;stopObserving(s);if(s!==prepared)hideAudioRetry();for(const v of new Set([s.video,s.warmVideo])){if(v){v.pause();v.autoplay=false;v.srcObject=null;v.hidden=true;}}if(s.warmVideo){s.warmVideo.remove();s.warmVideo=null;}if(s.session){const session=s.session;closing=closing.catch(()=>{}).then(async()=>{try{await bounded(Promise.resolve().then(()=>session.stop()),5000,'Cierre no confirmado');}catch{}});}}
+function detach(s){if(!s)return;stopNativeMeter(s);clearTimeout(s.nativeWait);if(s.engine==='native'){try{void Promise.resolve(s.session?.voiceChat?.mute()).catch(()=>{});}catch{}}clearTimeout(s.timer);clearTimeout(s.speechTimer);clearInterval(s.videoWatch);s.ready=false;stopObserving(s);if(s!==prepared)hideAudioRetry();for(const v of new Set([s.video,s.warmVideo])){if(v){v.pause();v.autoplay=false;v.srcObject=null;v.hidden=true;}}if(s.warmVideo){s.warmVideo.remove();s.warmVideo=null;}if(s.session){const session=s.session;closingCount++;closeWarning='';closing=closing.catch(()=>{}).then(async()=>{try{await bounded(Promise.resolve().then(()=>session.stop()),8000,'Cierre no confirmado');}catch{closeWarning='Cierre de sesión no confirmado. Revisa LiveAvatar si persiste.';}finally{closingCount=Math.max(0,closingCount-1);updateButtons();}});}}
 function cancelRecording(){clearTimeout(recordingTimer);if(recorder){const r=recorder;recorder=null;r.cancelled=true;releaseRecording(r);try{if(r.media.state!=='inactive')r.media.stop();}catch{}}}
 closeMic=function(){cancelRecording();baseCloseMic();};
 function disposeLive(){generation++;clearTimeout(autoListenTimer);const s=live;live=null;cancelRecording();if(s)detach(s);}
 function cancelPrepared(){const s=prepared;prepared=null;if(s)detach(s);}
-function dispose(){disposeLive();cancelPrepared();programEnded=false;}
+function dispose(){disposeLive();cancelPrepared();manualCue=false;programEnded=false;}
 stopActive=function(preserveImage=false){programEnded=false;if(preserveImage&&live)freezeTransition();disposeLive();if(!launching)cancelPrepared();return baseStop(preserveImage);};
 function fail(s,msg){if(!alive(s))return;if(prepared===s){cueError=msg;cancelPrepared();updateButtons();message(msg+' Pulsa Preparar de nuevo para reintentar.',true);return;}freezeTransition();disposeLive();baseCloseMic();activeId=null;mode='Avatar no disponible';clearTransition();showStandby('Avatar no disponible');renderProgram();updateButtons();message(msg+' Prepara nuevamente el diálogo.',true);}
 // Adaptación de la recepción audiovisual probada en Instructor Virtual ECO.
@@ -87,7 +92,7 @@ async function prepareLive(b){
   if(!alive(s))return false;
   await closing;if(!alive(s))return false;s.engine=selectedEngine();
   phase='Carga del SDK';sayStatus(s,'Cargando conexión audiovisual…');const sdk=await loadSDK();if(!alive(s))return false;
-  phase='Solicitud de sesión';sayStatus(s,'Solicitando sesión LiveAvatar…');const ctx=buildPrompt(config.blocks.findIndex(x=>x.id===b.id));s.context=ctx;const d=await request('start',s.engine==='native'?{engine:'native',context:ctx,blockId:b.id}:{engine:'openai'},90000);if(s.engine==='native'&&d.engine!=='native')throw Error('Actualiza el motor Apps Script a v2.7 para usar LiveAvatar nativo.');if(!alive(s))return false;
+  phase='Solicitud de sesión';sayStatus(s,'Solicitando sesión LiveAvatar…');const ctx=dialogueContext(b);s.context=ctx;const d=await request('start',s.engine==='native'?{engine:'native',context:ctx,blockId:b.id}:{engine:'openai'},90000);if(s.engine==='native'&&d.engine!=='native')throw Error('Actualiza el motor Apps Script a v2.7 para usar LiveAvatar nativo.');if(!alive(s))return false;
   const {LiveAvatarSession,SessionEvent,AgentEventsEnum}=sdk;
   if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
   const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:s.engine==='native'?{defaultMuted:true,mode:sdk.SessionInteractivityMode?.PUSH_TO_TALK||'PUSH_TO_TALK'}:{defaultMuted:true}});
@@ -101,22 +106,22 @@ async function prepareLive(b){
   phase='Recepción de video';if(!(await waitWarm(s))||!alive(s))return false;if(s.engine==='native'){if(typeof session.voiceChat?.startPushToTalk!=='function'||typeof session.voiceChat?.stopPushToTalk!=='function')throw Error('SDK sin control de voz PTT.');if(session.voiceChat.state!=='ACTIVE')throw Error('LiveAvatar no pudo habilitar el micrófono. Revisa los permisos.');await session.voiceChat.mute();}s.ready=true;s.busy=false;s.status='Avatar listo · en silencio';updateButtons();return true;
  }catch(e){if(alive(s)){console.warn('AvatarECO preparación',phase,e);fail(s,phase+': '+(e.name==='AbortError'||/operation was aborted/i.test(e.message||'')?'la operación fue interrumpida.':e.message||'Error de conexión'));}return false;}})();return s.task;
 }
-function cueSelection(i){if(launching)return false;programEnded=false;if(!baseSelect(i))return false;const b=current();if(prepared&&prepared.block.id!==b.id)cancelPrepared();cueError='';if(b.type==='live'&&activeId!==b.id&&!live){void prepareLive(b);}updateButtons();return true;}
+function cueSelection(i){if(launching)return false;programEnded=false;if(i<0||i>=config.blocks.length)return false;if(manualCue){manualCue=false;cancelPrepared();}if(!baseSelect(i))return false;const b=current();if(prepared&&prepared.block.id!==b.id)cancelPrepared();cueError='';if(b.type==='live'&&activeId!==b.id&&!live){void prepareLive(b);}updateButtons();return true;}
 selectBlock=cueSelection;
 activateBlock=function(i){showView('production');if(!selectBlock(i))return;};
-function recordPrevious(next){if(!activeId||activeId===next.id)return;const old=byId(activeId);if(old&&old.type!=='video'&&!completed(old.id))record(old);}
+function recordPrevious(next){if(!activeId||activeId===next.id)return;const old=byId(activeId);if(old?.manual){if(old.notes&&!completed(old.id))record(old);return;}if(next.manual)return;if(old&&old.type!=='video'&&!completed(old.id))record(old);}
 async function launchSelected(){
- if(launching)return;prepareAudioFromGesture();const b=current();if(activeId===b.id&&(b.type!=='live'||onAir(live)))return;
+ if(launching)return;prepareAudioFromGesture();const b=cueBlock();if(activeId===b.id&&(b.type!=='live'||onAir(live)))return;
  if(hasMedia(b)&&!files.has(b.id)){message('Carga el video de este bloque antes de lanzarlo.',true);return;}
  if(b.type==='live'&&(!prepared||prepared.block.id!==b.id||!prepared.ready)&&!live){if(!prepared)void prepareLive(b);return;}
  launching=true;let launched=false;updateButtons();try{
   // Si el bloque previo es un diálogo, no se abre una segunda sesión facturable.
   if(b.type==='live'&&live&&!prepared){recordPrevious(b);stopActive(true);if(!(await prepareLive(b)))return;}
-  if(current().id!==b.id)return;
+  if(cueBlock().id!==b.id)return;
   if(b.type==='live'){
    const s=prepared;if(!s?.ready||s.block.id!==b.id)return;
    const stream=s.warmVideo.srcObject;if(!stream){fail(s,'Se perdió la transmisión preparada.');return;}
-   recordPrevious(b);stopActive(true);prepared=null;live=s;activeId=b.id;$('ecoWarmParking').append(s.warmVideo);if(s.engine!=='native')s.context=buildPrompt(config.blocks.findIndex(x=>x.id===b.id));s.originalNotes=b.notes||'';s.video=getVideo();s.ready=false;s.busy=true;s.attached=true;
+   recordPrevious(b);stopActive(true);prepared=null;live=s;activeId=b.id;$('ecoWarmParking').append(s.warmVideo);if(s.engine!=='native')s.context=dialogueContext(b);s.originalNotes=b.notes||'';s.video=getVideo();s.ready=false;s.busy=true;s.attached=true;
    const v=s.video;v.removeAttribute('src');v.srcObject=stream;v.autoplay=true;v.playsInline=true;v.hidden=false;v.muted=false;v.defaultMuted=false;observeFrames(s);
    // La sesión sigue adjunta al reproductor de preparación, siempre silenciado.
    // El reproductor al aire usa la misma pista WebRTC; no inicia una segunda sesión.
@@ -127,37 +132,40 @@ async function launchSelected(){
    cancelPrepared();recordPrevious(b);if(activeId&&activeId!==b.id)stopActive(true);
    await baseExecute();launched=activeId===b.id&&(mode==='Reproduciendo'||mode==='Escucha en bucle'||mode.startsWith('Video finalizado'));
   }
- }catch(e){if(live&&onAir(live))fail(live,e.message||'No se pudo lanzar');else message(e.message||'No se pudo lanzar',true);}finally{launching=false;if(launched&&activeId===b.id){const next=config.blocks.findIndex(x=>x.id===b.id)+1;if(next<config.blocks.length){cueSelection(next);}else{programEnded=true;updateButtons();}}else updateButtons();}
+ }catch(e){if(live&&onAir(live))fail(live,e.message||'No se pudo lanzar');else message(e.message||'No se pudo lanzar',true);}finally{launching=false;if(launched&&activeId===b.id){if(b.manual){manualCue=false;updateButtons();return;}const next=config.blocks.findIndex(x=>x.id===b.id)+1;if(next<config.blocks.length){cueSelection(next);}else{programEnded=true;updateButtons();}}else updateButtons();}
 }
 execute=launchSelected;
 $('ecoLaunch').onclick=launchSelected;
+async function toggleAvatarSession(){prepareAudioFromGesture();if(live||prepared){const s=live;manualCue=false;if(s){if(s.block.manual&&s.block.notes&&!completed(s.block.id))record(s.block);stopActive(false);render();message('Salida en negro. Cerrando sesión LiveAvatar…');}else{cancelPrepared();cueError='Avatar desconectado manualmente';updateButtons();message('Preparación cancelada. La escena al aire no cambia.');}return;}if(launching||closingCount)return;programEnded=false;closeWarning='';cueError='';const b=current();if(b.type==='live'&&b.id!==activeId){manualCue=false;void prepareLive(b);return;}const anchor=activeId&&baseById(activeId)||b;manualBlock={id:'manual_'+Date.now(),type:'live',manual:true,anchorId:anchor.id,name:'Improvisación',sub:'Intervención manual fuera del programa',opening:'Adelante, los escucho.',notes:''};manualCue=true;void prepareLive(manualBlock);updateButtons();}
+$('ecoAvatarConnection').onclick=toggleAvatarSession;
+function updateAvatarConnection(){const btn=$('ecoAvatarConnection'),status=$('ecoAvatarConnectionState');if(!btn||!status)return;const s=live||prepared;btn.textContent=s?'Desconectar LiveAvatar':closingCount?'Cerrando sesión…':'Conectar LiveAvatar';btn.dataset.connected=String(!!s);btn.disabled=!s&&(closingCount>0||launching);status.textContent=s?(live?(s.block.manual?'Improvisación al aire':'Avatar al aire'):(s.ready?'Conectado · preparado':'Conectando…')):closingCount?'Cerrando sesión…':closeWarning||'Sin sesión activa';status.dataset.state=s?(s.ready?'ready':'connecting'):closeWarning?'warning':'idle';}
 let cueMediaUrl='',cueMediaId='',cueLoadEpoch=0;
 function drawCueFrame(v){const canvas=$('ecoCueFrame');if(v.readyState<2||!v.videoWidth||!v.videoHeight)return false;try{canvas.width=v.videoWidth;canvas.height=v.videoHeight;canvas.getContext('2d',{alpha:false}).drawImage(v,0,0);canvas.hidden=false;v.hidden=true;$('ecoCueStandby').hidden=true;return true;}catch{return false;}}
-function loadCueFrame(v,id,epoch){const valid=()=>epoch===cueLoadEpoch&&cueMediaId===id&&current().id===id&&id!==activeId;const freeze=()=>{if(!valid()||v.readyState<2)return false;v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}return true;};if(freeze())return;let done=false;const finish=()=>{if(done||!valid())return;if(freeze())done=true;};v.addEventListener('loadeddata',finish,{once:true});v.addEventListener('seeked',finish,{once:true});v.addEventListener('playing',finish,{once:true});v.addEventListener('loadedmetadata',()=>{if(valid()&&v.readyState<2){try{v.currentTime=Math.min(.08,Number.isFinite(v.duration)?v.duration/2:.08);}catch{}}},{once:true});setTimeout(()=>{if(!valid()||done||freeze())return;v.muted=true;Promise.resolve().then(()=>v.play()).then(finish).catch(()=>{if(valid()&&!done)showCueStandby('Video local','Esperando fotograma del archivo…');});},1200);}
+function loadCueFrame(v,id,epoch){const valid=()=>epoch===cueLoadEpoch&&cueMediaId===id&&cueBlock().id===id&&id!==activeId;const freeze=()=>{if(!valid()||v.readyState<2)return false;v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}return true;};if(freeze())return;let done=false;const finish=()=>{if(done||!valid())return;if(freeze())done=true;};v.addEventListener('loadeddata',finish,{once:true});v.addEventListener('seeked',finish,{once:true});v.addEventListener('playing',finish,{once:true});v.addEventListener('loadedmetadata',()=>{if(valid()&&v.readyState<2){try{v.currentTime=Math.min(.08,Number.isFinite(v.duration)?v.duration/2:.08);}catch{}}},{once:true});setTimeout(()=>{if(!valid()||done||freeze())return;v.muted=true;Promise.resolve().then(()=>v.play()).then(finish).catch(()=>{if(valid()&&!done)showCueStandby('Video local','Esperando fotograma del archivo…');});},1200);}
 function showCueStandby(title,hint){$('ecoCueStandbyTitle').textContent=title;$('ecoCueStandbyHint').textContent=hint;$('ecoCueStandby').hidden=false;}
 function resetLocalCue(){const v=$('ecoCueLocal');if(cueMediaUrl||v.hasAttribute('src')){cueLoadEpoch++;v.pause();v.removeAttribute('src');v.load();}cueMediaUrl='';cueMediaId='';v.hidden=true;$('ecoCueFrame').hidden=true;}
-function updateCueMonitor(b,s,label){const v=$('ecoCueLocal');$('ecoCueName').textContent=stepNumber(config.blocks.findIndex(x=>x.id===b.id))+' · '+b.name;
+function updateCueMonitor(b,s,label){const v=$('ecoCueLocal');$('ecoCueName').textContent=cueTitle(b);
  if(b.id===activeId){resetLocalCue();if(programEnded){$('ecoCueName').textContent='Fin del programa';showCueStandby('Fin del programa','No hay más escenas');}else showCueStandby('Bloque al aire','Selecciona el siguiente paso');return;}
  if(b.type==='live'){resetLocalCue();if(s?.block.id===b.id&&s.attached&&s.warmVideo?.srcObject){$('ecoCueStandby').hidden=true;}else showCueStandby('Avatar',label);return;}
  const entry=files.get(b.id);if(!entry){resetLocalCue();showCueStandby('Video local','Falta cargar el archivo');return;}
  if(cueMediaUrl!==entry.url||cueMediaId!==b.id){resetLocalCue();cueMediaUrl=entry.url;cueMediaId=b.id;v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.hidden=false;showCueStandby('Video local','Preparando vista previa…');v.src=entry.url;v.load();loadCueFrame(v,b.id,++cueLoadEpoch);}
  if(v.readyState>=2&&!v.error){if($('ecoCueFrame').hidden&&!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}}else if(v.error)showCueStandby('Video local','No se pudo mostrar la vista previa');
 }
-$('ecoCueLocal').addEventListener('loadeddata',()=>{const b=current(),v=$('ecoCueLocal');if(cueMediaId===b.id&&v.readyState>=2&&b.id!==activeId){v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}}});
-$('ecoCueLocal').addEventListener('error',()=>{if(cueMediaId===current().id)showCueStandby('Video local','Vista previa no disponible');});
+$('ecoCueLocal').addEventListener('loadeddata',()=>{const b=cueBlock(),v=$('ecoCueLocal');if(cueMediaId===b.id&&v.readyState>=2&&b.id!==activeId){v.pause();if(!drawCueFrame(v)){v.hidden=false;$('ecoCueStandby').hidden=true;}}});
+$('ecoCueLocal').addEventListener('error',()=>{if(cueMediaId===cueBlock().id)showCueStandby('Video local','Vista previa no disponible');});
 function updatePerformance(t=live?.turnTiming||lastTiming){const box=$('ecoPerformance');if(!box)return;const fmt=x=>Number.isFinite(x)&&x>=0?(x/1000).toFixed(2)+' s':'—';const put=(id,value)=>{$(id).textContent=value;};put('ecoLatencyTotal',fmt(t?.voiceStart-t?.endVoice));put('ecoLatencySilence',t?.manual?'0.00 s · manual':fmt(t?.detectEnd-t?.endVoice));put('ecoLatencyTransfer',fmt(t?.request-t?.detectEnd));put('ecoLatencyMotor',fmt(t?.response-(t?.native?t?.command:t?.request)));put('ecoLatencyStt',fmt(t?.sttMs));put('ecoLatencyAnswer',fmt(t?.answerMs));put('ecoLatencyAvatar',fmt(t?.voiceStart-(t?.native&&Number.isFinite(t?.response)?t.response:t?.command)));put('ecoLatencyModel',(live?.engine||selectedEngine())==='native'?'LiveAvatar FULL · transcripción y respuesta nativas':motorVersion?'OpenAI ECO · motor '+motorVersion:'Motor pendiente');const sel=$('ecoEngine');if(sel){sel.value=selectedEngine();sel.disabled=motorVersion!=='2.7'||!!live||launching;$('ecoEngineHint').textContent=motorVersion==='2.7'?'El cambio se aplica al próximo diálogo.':'Actualiza Apps Script a v2.7 para habilitar el motor nativo.';}put('ecoVideoHealth',onAir(live)?live.videoHealthy===false?'Imagen detenida · '+(live.recoveryCount>=3?'revisar conexión':'recuperación automática'):'Video en seguimiento':'Sin avatar al aire');}
 function updateCue(){
- const b=current(),on=activeId?byId(activeId):null,s=prepared,idx=config.blocks.findIndex(x=>x.id===b.id);
+ const b=cueBlock(),on=activeId?byId(activeId):null,s=prepared,idx=config.blocks.findIndex(x=>x.id===b.id);
  $('ecoAirScreen').classList.toggle('air-black',!on&&!transitionFrame);
- $('ecoOnAir').textContent=on?stepNumber(config.blocks.findIndex(x=>x.id===on.id))+' · '+on.name:'Sin bloque al aire';
- let label='Listo para lanzar',disabled=launching||b.id===activeId&&(!live||onAir(live)),text='LANZAR BLOQUE '+stepNumber(idx);
+ $('ecoOnAir').textContent=on?cueTitle(on):'Sin bloque al aire';
+ let label='Listo para lanzar',disabled=launching||b.id===activeId&&(!live||onAir(live)),text=b.manual?'LANZAR IMPROVISACIÓN':'LANZAR BLOQUE '+stepNumber(idx);
  if(hasMedia(b)&&!files.has(b.id)){label='Falta cargar el video';disabled=true;}
  if(b.type==='live'&&b.id!==activeId){if(s?.block.id===b.id){label=s.status;disabled=launching||!s.ready;}else if(live){label='Listo · se conectará al lanzar';disabled=launching;}else{label=cueError||'Preparar avatar';text='PREPARAR DE NUEVO';disabled=launching;}}
  if(on?.id===b.id&&(!live||onAir(live))){label=programEnded?'Fin del programa':'Bloque al aire';text=programEnded?'PROGRAMA FINALIZADO':'AL AIRE';}
  $('ecoCueStatus').textContent=label;$('ecoLaunch').textContent=text;$('ecoLaunch').disabled=disabled;
  $('ecoWarmState').textContent=s?.status||'';updateCueMonitor(b,s,label);
 }
-updateButtons=function(){baseUpdateButtons();updateCue();updatePerformance();};
+updateButtons=function(){baseUpdateButtons();updateCue();updatePerformance();updateAvatarConnection();};
 render=function(){baseRender();const s=live;if(onAir(s)){$('ecoConversationPanel').hidden=false;$('ecoConversationTitle').textContent='Conversación al aire · '+s.block.name;renderConversation(s);if(s.pendingText){$('ecoSpokenBox').hidden=false;$('ecoSpokenBox').dataset.block=s.block.id;$('ecoSpoken').textContent=s.pendingText;}}else{$('ecoConversationTitle').textContent='Conversación en vivo';if(current().type==='live')$('ecoConversation').textContent='La conversación aparecerá al lanzar este diálogo.';}};
 function scheduleListening(s,delay=150){clearTimeout(autoListenTimer);if(!onAir(s)||s.micBlocked)return;autoListenTimer=setTimeout(()=>{if(onAir(s)&&!s.micBlocked&&!s.speaking&&!s.busy&&!recorder){if(s.engine==='native')void startNativeTurn(s);else void recordVoice(s);}},delay);}
 // LiveAvatar FULL / PTT: audio WebRTC nativo, sin enviar audio a Apps Script ni OpenAI.
@@ -188,7 +196,7 @@ toggleMic=async function(){const s=live;if(!onAir(s))return;if(s.engine==='nativ
 $('ecoEndTurn').onclick=toggleListenBlock;
 updateMic=function(){const button=$('micToggle'),label=$('ecoMicLabel'),state=$('micState'),hint=$('ecoMicHint'),panel=$('ecoMicPanel'),end=$('ecoEndTurn'),s=live,r=recorder;panel.hidden=!onAir(s);end.hidden=true;if(!onAir(s)){button.disabled=true;return;}let phase='idle',title=s.micBlocked?'Activar escucha automática':'Abrir micrófono',detail=s.micBlocked?'Micrófono bloqueado':'Escucha automática',help='Al terminar el avatar, se abre solo el micrófono.';if(s.speaking){phase='speaking';title='Conductora hablando';detail='Conductora hablando';help='El micrófono permanece cerrado.';}else if(r?.stopping||s.nativePending||s.nativeStarting||s.busy&&s.ready){phase='processing';title='Enviando / procesando…';detail=s.engine==='native'?'Procesando con LiveAvatar':'Preparando respuesta con OpenAI';help='La conductora responderá automáticamente.';}else if(r||s.nativeMicOpen){phase='listening';title='Pausar y responder';detail=(r?.heardVoice||s.nativeMeter?.heard||s.nativeSpeech)?'Escuchando intervención…':(r?.capturing||s.nativeMicOpen)?'Escuchando · esperando voz':'Preparando micrófono…';help='Pulsa para enviar ahora, sin esperar silencio. En automático: '+(silenceMs/1000).toLocaleString('es-MX')+' s.';}else if(!s.ready||!s.openingSent){phase='processing';title='Preparando avatar…';detail='Preparando salida al aire';help='La apertura comenzará automáticamente.';}if(s.micBlocked&&phase==='idle')detail='Micrófono bloqueado';button.disabled=phase==='processing'||phase==='speaking'||(phase==='listening'&&r&&!r.started);button.dataset.state=s.micBlocked&&phase==='idle'?'idle':phase;button.setAttribute('aria-pressed',String(phase==='listening'));end.hidden=false;end.textContent=s.micBlocked?'Reactivar escucha automática':'Bloquear escucha automática';label.textContent=title;state.textContent=detail;hint.textContent=help;if(phase!=='listening')paintMeter();};
 $('micToggle').onclick=toggleMic;
-$('ecoEngine').onchange=()=>{if(live||launching||motorVersion!=='2.7')return;engineChoice=$('ecoEngine').value;try{localStorage.setItem('AvatarECO.engine',engineChoice);}catch{}cancelPrepared();cueError='';lastTiming=null;updateButtons();if(current().type==='live'&&activeId!==current().id)void prepareLive(current());};
+$('ecoEngine').onchange=()=>{if(live||launching||motorVersion!=='2.7')return;engineChoice=$('ecoEngine').value;try{localStorage.setItem('AvatarECO.engine',engineChoice);}catch{}cancelPrepared();cueError='';lastTiming=null;updateButtons();const b=cueBlock();if(b.type==='live'&&activeId!==b.id)void prepareLive(b);};
 $('ecoSilence').value=String(silenceMs);$('ecoSilence').onchange=()=>{silenceMs=Number($('ecoSilence').value)||1200;try{localStorage.setItem('AvatarECO.silenceMs',String(silenceMs));}catch{}updateMic();};
 $('openProjection').addEventListener('click',()=>{const p=popup;if(p&&!p.closed&&!p.__ecoCloseBound){p.__ecoCloseBound=true;p.addEventListener('beforeunload',()=>{dispose();activeId=null;});}});
 window.addEventListener('beforeunload',dispose);
