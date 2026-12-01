@@ -1,4 +1,4 @@
-/* AvatarECO v2.1 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v2.1.1 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -6,7 +6,7 @@ let live=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
 let motorState='checking',motorError='',connectionTask=null;
 let micReserve=null,micPreparation=null,micPermission='pending',gestureAudioContext=null,micEpoch=0;
-const CORPORATE_ENDPOINT="https://script.google.com/macros/s/AKfycbwI2KIFH-JhVWB9bkjvV9WfeI42nEfXzNIePXQ3PybCz5BNA5kg8Z1cKYMkoZsn9Q7b/exec";
+const CORPORATE_ENDPOINT="https://script.google.com/macros/s/AKfycbwGQ6y07RPtejs0pJo_OMJMpU17ft3QETVPFOmYBJPtleevJSiiFScbyqin7s3W1UYxuQ/exec";
 endpointField.value=CORPORATE_ENDPOINT;
 endpointField.readOnly=true;
 function statusText(text,retry=false){status.textContent=text;check.hidden=!retry;check.disabled=false;}
