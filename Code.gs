@@ -1,4 +1,4 @@
-// AvatarECO v1.5 - solo OPENAI_API_KEY y LIVEAVATAR_API_KEY.
+// AvatarECO v1.6 - avatar y voz fijos; solo OPENAI_API_KEY y LIVEAVATAR_API_KEY.
 // Implementar como propietario, acceso solo a usuarios de su organización.
 var ECO_ORIGIN_='https://ascenzotech.github.io';
 function requireCompany_(){
@@ -35,21 +35,11 @@ function provision_(){
   var p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
   if(!lock.tryLock(15000))throw new Error('Configuración ocupada; reintenta.');
   try{
-    var avatar=prop_('AVATAR_ID'),voice=prop_('VOICE_ID'),context=prop_('CONTEXT_ID'),name=prop_('AVATAR_NAME'),voiceName=prop_('VOICE_NAME');
-    if(!avatar||!voice){
-      var avatars=list_('avatars/public').filter(function(a){return a.status==='ACTIVE'&&!a.is_expired;});
-      if(!avatars.length)throw new Error('No hay avatares prediseñados activos en esta cuenta.');
-      var voices=list_('voices?voice_type=public');
-      var es=voices.filter(function(v){return /^(es(?:[-_ ]|$)|spanish|español)/i.test(v.language||'');});
-      var female=es.filter(function(v){return /female|femenin|mujer/i.test(v.gender||'');});
-      var preferred=avatars.find(function(a){return a.id===(avatar||'a96238c3-21e9-4eca-b4ca-3e411e4e5b6d');});
-      if(!preferred)preferred=avatars.find(function(a){return female.some(function(v){return a.default_voice&&a.default_voice.id===v.id;});});
-      if(!preferred)preferred=avatars[0];
-      var chosen=female.find(function(v){return preferred.default_voice&&v.id===preferred.default_voice.id;})||female[0]||es[0]||preferred.default_voice;
-      if(!chosen||!chosen.id)throw new Error('LiveAvatar no devolvió una voz compatible.');
-      avatar=avatar||preferred.id;voice=voice||chosen.id;name=preferred.name||'Avatar de prueba';voiceName=chosen.name||'Voz de prueba';
-      p.setProperties({AVATAR_ID:avatar,VOICE_ID:voice,AVATAR_NAME:name,VOICE_NAME:voiceName});
-    }
+    // Identificadores seleccionados por el operador. No usar catálogo ni sustituirlos.
+    var avatar='29bb0f5d-0e01-4305-a5e4-d1b358d13c3a';
+    var voice='214c4905-3992-4083-91f4-dbeb130e766e';
+    var context=prop_('CONTEXT_ID'),name='Avatar seleccionado',voiceName='Voz seleccionada';
+    p.setProperties({AVATAR_ID:avatar,VOICE_ID:voice,AVATAR_NAME:name,VOICE_NAME:voiceName});
     if(!context){var title='AvatarECO - control por produccion',found=list_('contexts').find(function(x){return x.name===title;});if(!found){var response=api_('https://api.liveavatar.com/v1/contexts',prop_('LIVEAVATAR_API_KEY',true),{name:title,prompt:'Permanece en silencio. No saludes ni inicies dialogo por tu cuenta. Produccion controla las intervenciones mediante comandos de lectura. No respondas al microfono del servicio.',opening_text:null,links:[]},'LiveAvatar');found=response.data;}if(!found||!found.id)throw new Error('No se pudo crear el contexto de control.');context=found.id;p.setProperty('CONTEXT_ID',context);}
     return {avatar:avatar,voice:voice,context:context,name:name||'Avatar configurado',voiceName:voiceName||'Voz configurada'};
   }finally{lock.releaseLock();}
@@ -62,7 +52,7 @@ function api_(url,key,body,service,form){var headers=service==='LiveAvatar'?{'X-
 function ecoRpc(q){try{
  requireCompany_();
  if(!q||typeof q!=='object'||JSON.stringify(q).length>8500000)throw new Error('Solicitud inválida.');
- if(q.action==='check'){var cfg=provision_();return {ok:true,configured:true,version:'1.5',avatar:cfg.name,voice:cfg.voiceName};}
+ if(q.action==='check'){var cfg=provision_();return {ok:true,configured:true,version:'1.6',avatar:cfg.name,voice:cfg.voiceName};}
  if(q.action==='start'){
   limit_('start');
   var cfg=provision_();
