@@ -1,4 +1,4 @@
-/* AvatarECO v2.3 - integración por turnos, sin credenciales en GitHub. */
+/* AvatarECO v2.4 - integración por turnos, sin credenciales en GitHub. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -69,7 +69,7 @@ async function beginOpening(s){if(!onAir(s)||!s.ready||s.openingSent||s.video.mu
 $('ecoAudioRetry').onclick=async()=>{const s=live;if(!s||!onAir(s))return;prepareAudioFromGesture();try{s.video.muted=false;await bounded(s.video.play(),4000,'Reproducción sin confirmación');if(!alive(s))return;s.playBlocked=false;hideAudioRetry();if(s.ready)await beginOpening(s);}catch{if(alive(s))message('No se pudo activar el audio en Safari. Intenta de nuevo.',true);}};
 async function speak(s,text){if(!onAir(s)||!s.ready)return;clearTimeout(autoListenTimer);s.speaking=true;s.pendingText=text;s.speechStarted=false;s.eventId=null;sayStatus(s,'Conductora hablando…');clearTimeout(s.speechTimer);s.speechTimer=setTimeout(()=>fail(s,'LiveAvatar no confirmó la lectura.'),65000);try{const id=await Promise.resolve(s.session.repeat(text));if(alive(s))s.eventId=typeof id==='string'?id:null;}catch(e){fail(s,'No se pudo reproducir la respuesta del avatar.');}}
 // Una sola sesión preparada; nunca se comparte su imagen o sonido con el público.
-function createWarmVideo(){const old=$('ecoWarmVideo');if(old)old.remove();const v=document.createElement('video');v.id='ecoWarmVideo';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=true;$('ecoWarmPanel').insertBefore(v,$('ecoWarmPanel').lastElementChild);return v;}
+function createWarmVideo(){const v=document.createElement('video');v.className='eco-warm-video';v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=true;$('ecoCueScreen').insertBefore(v,$('ecoCueStandby'));return v;}
 async function prepareLive(b){
  if(prepared?.block.id===b.id)return prepared.task;
  cancelPrepared();cueError='';
@@ -110,7 +110,7 @@ async function launchSelected(){
   if(b.type==='live'){
    const s=prepared;if(!s?.ready||s.block.id!==b.id)return;
    const stream=s.warmVideo.srcObject;if(!stream){fail(s,'Se perdió la transmisión preparada.');return;}
-   recordPrevious(b);stopActive(true);prepared=null;live=s;activeId=b.id;s.context=buildPrompt(config.blocks.findIndex(x=>x.id===b.id));s.originalNotes=b.notes||'';s.video=getVideo();s.ready=false;s.busy=true;s.attached=true;
+   recordPrevious(b);stopActive(true);prepared=null;live=s;activeId=b.id;$('ecoWarmParking').append(s.warmVideo);s.context=buildPrompt(config.blocks.findIndex(x=>x.id===b.id));s.originalNotes=b.notes||'';s.video=getVideo();s.ready=false;s.busy=true;s.attached=true;
    const v=s.video;v.removeAttribute('src');v.srcObject=stream;v.autoplay=true;v.playsInline=true;v.hidden=false;v.muted=false;v.defaultMuted=false;observeFrames(s);
    // La sesión sigue adjunta al reproductor de preparación, siempre silenciado.
    // El reproductor al aire usa la misma pista WebRTC; no inicia una segunda sesión.
@@ -125,6 +125,18 @@ async function launchSelected(){
 }
 execute=launchSelected;
 $('ecoLaunch').onclick=launchSelected;
+let cueMediaUrl='',cueMediaId='';
+function showCueStandby(title,hint){$('ecoCueStandbyTitle').textContent=title;$('ecoCueStandbyHint').textContent=hint;$('ecoCueStandby').hidden=false;}
+function resetLocalCue(){const v=$('ecoCueLocal');if(cueMediaUrl||v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load();}cueMediaUrl='';cueMediaId='';v.hidden=true;}
+function updateCueMonitor(b,s,label){const v=$('ecoCueLocal');$('ecoCueName').textContent=stepNumber(config.blocks.findIndex(x=>x.id===b.id))+' · '+b.name;
+ if(b.id===activeId){resetLocalCue();showCueStandby('Bloque al aire','Selecciona el siguiente paso');return;}
+ if(b.type==='live'){resetLocalCue();if(s?.block.id===b.id&&s.ready&&s.warmVideo?.srcObject){$('ecoCueStandby').hidden=true;}else showCueStandby('Avatar',label);return;}
+ const entry=files.get(b.id);if(!entry){resetLocalCue();showCueStandby('Video local','Falta cargar el archivo');return;}
+ if(cueMediaUrl!==entry.url||cueMediaId!==b.id){resetLocalCue();cueMediaUrl=entry.url;cueMediaId=b.id;v.muted=true;v.defaultMuted=true;v.playsInline=true;v.preload='auto';v.hidden=false;showCueStandby('Video local','Preparando vista previa…');v.src=entry.url;v.load();}
+ if(v.readyState>=2&&!v.error){v.hidden=false;$('ecoCueStandby').hidden=true;}else if(v.error)showCueStandby('Video local','No se pudo mostrar la vista previa');
+}
+$('ecoCueLocal').addEventListener('loadeddata',()=>{const b=current(),v=$('ecoCueLocal');if(cueMediaId===b.id&&v.readyState>=2&&b.id!==activeId){v.pause();v.hidden=false;$('ecoCueStandby').hidden=true;}});
+$('ecoCueLocal').addEventListener('error',()=>{if(cueMediaId===current().id)showCueStandby('Video local','Vista previa no disponible');});
 function updateCue(){
  const b=current(),on=activeId?byId(activeId):null,s=prepared,idx=config.blocks.findIndex(x=>x.id===b.id);
  $('ecoOnAir').textContent=on?stepNumber(config.blocks.findIndex(x=>x.id===on.id))+' · '+on.name:'Sin bloque al aire';
@@ -133,7 +145,7 @@ function updateCue(){
  if(b.type==='live'&&b.id!==activeId){if(s?.block.id===b.id){label=s.status;disabled=launching||!s.ready;}else if(live){label='Listo · se conectará al lanzar';disabled=launching;}else{label=cueError||'Preparar avatar';text='PREPARAR DE NUEVO';disabled=launching;}}
  if(on?.id===b.id&&(!live||onAir(live))){label='Bloque al aire';text='AL AIRE';}
  $('ecoCueStatus').textContent=label;$('ecoLaunch').textContent=text;$('ecoLaunch').disabled=disabled;
- $('ecoWarmPanel').hidden=!(s&&s.block.id===b.id);$('ecoWarmState').textContent=s?.status||'';
+ $('ecoWarmState').textContent=s?.status||'';updateCueMonitor(b,s,label);
 }
 updateButtons=function(){baseUpdateButtons();updateCue();};
 render=function(){baseRender();if(live&&current().id===live.block.id)renderConversation(live);else if(current().type==='live')$('ecoConversation').textContent='La conversación aparecerá al lanzar este diálogo.';};
