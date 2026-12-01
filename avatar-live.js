@@ -1,0 +1,61 @@
+/* AvatarECO v1.4 - integración por turnos, sin credenciales en GitHub. */
+(()=>{
+'use strict';
+const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
+let live=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve();
+const endpointField=document.getElementById('ecoBackend'), codeField=document.getElementById('ecoOperator'), check=document.getElementById('ecoCheck'), status=document.getElementById('ecoStatus');
+try{endpointField.value=localStorage.getItem('AvatarECO.backend')||'';}catch{}
+endpointField.addEventListener('change',()=>{try{localStorage.setItem('AvatarECO.backend',endpointField.value.trim());}catch{}});
+function endpoint(){const u=new URL(endpointField.value.trim());if(u.origin!=='https://script.google.com'||!/^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname)||u.search||u.hash)throw Error('Introduce la URL /exec del motor de Apps Script.');return u.href;}
+function credentials(){const url=endpoint(),code=codeField.value;if(code.length<24)throw Error('Introduce el código de operador (mínimo 24 caracteres).');return {url,code};}
+async function request(action,data={},auth=credentials(),ms=45000){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms);try{const r=await fetch(auth.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,code:auth.code,...data}),redirect:'follow',credentials:'omit',cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();if(!d.ok)throw Error(d.error||'Solicitud rechazada');return d;}finally{clearTimeout(timer);}}
+check.onclick=async()=>{check.disabled=true;status.textContent='Comprobando…';try{const d=await request('check');status.textContent=d.configured?'Motor configurado. Selecciona un diálogo para probar los servicios.':'El motor responde, pero faltan propiedades del script.';}catch(e){status.textContent='No se pudo comprobar: '+e.message;}finally{check.disabled=false;}};
+function alive(s){return live===s&&s.generation===generation&&activeId===s.block.id;}
+function sayStatus(s,t,error=false){if(!alive(s))return;mode=t;updateButtons();message(t,error);}
+function remember(s,role,content){s.history.push({role,content});s.block.notes=(s.originalNotes?s.originalNotes+'\n':'')+s.history.map(h=>(h.role==='assistant'?'Conductora: ':'Participante: ')+h.content).join('\n');refreshContext();}
+function loadSDK(){if(!sdkPromise)sdkPromise=import('https://esm.sh/@heygen/liveavatar-web-sdk@0.0.20?bundle').catch(e=>{sdkPromise=null;throw e;});return sdkPromise;}
+function detach(s){if(!s)return;clearTimeout(s.timer);clearTimeout(s.speechTimer);s.ready=false;s.video?.pause();if(s.video){s.video.srcObject=null;s.video.hidden=true;}if(s.session){const session=s.session;closing=closing.catch(()=>{}).then(async()=>{try{await session.stop();}catch{}});}}
+function cancelRecording(){clearTimeout(recordingTimer);if(recorder){const r=recorder;recorder=null;r.cancelled=true;try{if(r.media.state!=='inactive')r.media.stop();}catch{}}}
+closeMic=function(){cancelRecording();baseCloseMic();};
+function dispose(){generation++;const s=live;live=null;cancelRecording();if(s)detach(s);}
+stopActive=function(preserveImage=false){if(preserveImage&&live)freezeTransition();dispose();return baseStop(preserveImage);};
+function fail(s,msg){if(!alive(s))return;freezeTransition();dispose();baseCloseMic();mode='Avatar no disponible';showStandby('Avatar no disponible');updateButtons();message(msg+' Selecciona el diálogo para reintentar o continúa el programa.',true);}
+async function waitVideo(s){const start=Date.now();while(alive(s)&&Date.now()-start<15000){if(s.attached&&s.video.readyState>=2&&s.video.videoWidth>0&&!s.video.paused)return;await new Promise(r=>setTimeout(r,80));}throw Error('No se recibió video en vivo.');}
+function reveal(s){if(!alive(s))return;s.video.hidden=false;if(s.video===$('preview'))$('previewStandby').hidden=true;else{projectionStandby.hidden=true;startMirror();}revealWhenFrame(s.video,transitionEpoch);}
+async function speak(s,text){if(!alive(s)||!s.ready)return;s.speaking=true;s.pendingText=text;s.speechStarted=false;s.eventId=null;sayStatus(s,'Conductora hablando…');clearTimeout(s.speechTimer);s.speechTimer=setTimeout(()=>fail(s,'LiveAvatar no confirmó la lectura.'),65000);try{const id=await Promise.resolve(s.session.repeat(text));if(alive(s))s.eventId=id||null;}catch(e){fail(s,'No se pudo reproducir la respuesta del avatar.');}}
+async function startLive(b){
+ if(live&&alive(live)){if(live.ready){try{await live.video.play();live.video.muted=false;}catch{message('El navegador bloquea el audio. Reintenta con un clic.',true);}}return;}
+ let auth;try{auth=credentials();}catch(e){await baseExecute();message(e.message+' Configura la conexión IA en Preparar guion y videos.',true);return;}
+ // Conservar último fotograma; producción manda sobre cualquier resultado atrasado.
+ if(activeId!==b.id){baseStop(true);activeId=b.id;}
+ const s={generation:++generation,block:b,auth,history:[],originalNotes:b.notes||'',context:buildPrompt(selected),ready:false,speaking:false,busy:true,attached:false,video:getVideo()};
+ live=s;mode='Conectando avatar…';renderProgram();updateButtons();refreshContext();message('Preparando sesión de avatar; micrófono cerrado.');
+ try{
+  await closing; if(!alive(s))return;
+  const sdk=await loadSDK();if(!alive(s))return;
+  const d=await request('start',{},auth,30000);if(!alive(s))return;
+  const {LiveAvatarSession,SessionEvent,AgentEventsEnum}=sdk;
+  if(!LiveAvatarSession||!SessionEvent?.SESSION_STREAM_READY)throw Error('SDK incompatible.');
+  const session=s.session=new LiveAvatarSession(d.sessionToken,{autoKeepAlive:false,voiceChat:{defaultMuted:true}});
+  const started=AgentEventsEnum?.AVATAR_SPEAK_STARTED||'avatar.speak_started',ended=AgentEventsEnum?.AVATAR_SPEAK_ENDED||'avatar.speak_ended';
+  session.on(started,e=>{if(!alive(s)||!s.speaking)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;s.speechStarted=true;});
+  session.on(ended,e=>{if(!alive(s)||!s.speaking||!s.speechStarted)return;if(e?.source_event_id&&s.eventId&&e.source_event_id!==s.eventId)return;clearTimeout(s.speechTimer);remember(s,'assistant',s.pendingText);s.pendingText='';s.speaking=false;sayStatus(s,'Esperando intervención · abre el micrófono');});
+  session.on(SessionEvent.SESSION_DISCONNECTED,()=>{if(alive(s))fail(s,'La sesión del avatar terminó.');});
+  session.on(SessionEvent.SESSION_STREAM_READY,async()=>{if(!alive(s)||s.attached)return;try{s.video.muted=false;s.video.defaultMuted=false;s.video.playsInline=true;await session.attach(s.video);if(!alive(s))return;s.attached=true;await s.video.play();}catch(e){if(alive(s))message('Audio/video bloqueado por el navegador. Selecciona de nuevo el diálogo.',true);}});
+  let t;try{await Promise.race([session.start(),new Promise((_,rej)=>{t=setTimeout(()=>rej(Error('Tiempo de conexión agotado')),30000);})]);}finally{clearTimeout(t);}
+  if(!alive(s)){try{await session.stop();}catch{}return;}
+  await waitVideo(s);if(!alive(s))return;s.ready=true;s.busy=false;reveal(s);
+  sayStatus(s,'Avatar conectado');await speak(s,b.opening||'Muchas gracias por tu participación. ¿Qué idea te gustaría que nos lleváramos de este momento?');
+ }catch(e){if(alive(s))fail(s,e.message||'Error de conexión');}
+}
+execute=async function(){if(current().type!=='live')return baseExecute();return startLive(current());};
+function asBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(blob);});}
+async function sendTurn(s,data){if(!alive(s)||!s.ready)return;s.busy=true;sayStatus(s,'Procesando intervención…');try{const d=await request('turn',{context:s.context,history:s.history,...data},s.auth,60000);if(!alive(s))return;if(!d.transcript||!d.answer){sayStatus(s,'No se detectó voz. Abre el micrófono nuevamente.');return;}remember(s,'user',d.transcript);await speak(s,d.answer);}catch(e){if(alive(s))sayStatus(s,'No se pudo procesar la intervención: '+e.message,true);}finally{if(alive(s)){s.busy=false;updateButtons();}}}
+function finishRecording(){const r=recorder;if(!r)return;clearTimeout(recordingTimer);recorder=null;try{if(r.media.state!=='inactive')r.media.stop();}catch{}baseCloseMic();if(alive(r.s)){r.s.busy=true;sayStatus(r.s,'Procesando intervención…');}}
+async function recordVoice(s){if(!alive(s)||!s.ready||s.speaking||s.busy)return;if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){sayStatus(s,'El navegador no admite grabación de audio.',true);return;}s.busy=true;updateButtons();let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});if(!alive(s)){stream.getTracks().forEach(t=>t.stop());return;}const mime=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg;codecs=opus'].find(x=>MediaRecorder.isTypeSupported(x));const media=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);const r={s,media,chunks:[],cancelled:false};recorder=r;micStream=stream;media.ondataavailable=e=>{if(e.data.size)r.chunks.push(e.data);};media.onstop=async()=>{if(r.cancelled||!alive(s))return;try{const blob=new Blob(r.chunks,{type:media.mimeType||mime||'audio/webm'});if(blob.size<100){s.busy=false;sayStatus(s,'No se detectó audio.');return;}await sendTurn(s,{audio:await asBase64(blob),mime:blob.type});}catch(e){if(alive(s)){s.busy=false;sayStatus(s,'Error al preparar audio.',true);}}};media.onerror=()=>{if(alive(s)){closeMic();s.busy=false;sayStatus(s,'Error de grabación.',true);}};media.start();s.busy=false;recordingTimer=setTimeout(finishRecording,30000);sayStatus(s,'Escuchando · cierra el micrófono para responder');}catch(e){stream?.getTracks().forEach(t=>t.stop());if(alive(s)){s.busy=false;closeMic();sayStatus(s,'No se pudo abrir el micrófono. Revisa permisos.',true);}}}
+toggleMic=async function(){if(!live||!alive(live))return baseMic();if(recorder)return finishRecording();return recordVoice(live);};
+updateMic=function(){baseUpdateMic();if(live&&alive(live)){const s=live;$('micToggle').disabled=!s.ready||s.speaking||s.busy&&!recorder;$('micState').textContent=recorder?'Micrófono abierto · grabando':s.speaking?'Conductora hablando':s.busy?'Procesando…':'Micrófono cerrado';}};
+$('micToggle').onclick=toggleMic;
+window.addEventListener('beforeunload',dispose);
+updateButtons();
+})();
