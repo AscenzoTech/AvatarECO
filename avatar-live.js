@@ -5,17 +5,17 @@ const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic
 let live=null, generation=0, recorder=null, recordingTimer=null, sdkPromise=null, closing=Promise.resolve();
 const endpointField=document.getElementById('ecoBackend'),check=document.getElementById('ecoCheck'),status=document.getElementById('ecoStatus');
 let authPopup=null,peer=null,peerOrigin='',nonce='',pending=new Map(),sequence=0,readyTimer=null,authPromise=null,resolveAuth=null,rejectAuth=null;
-let micReserve=null,micPreparation=null,micPermission='pending',setupStarted=false,setupFailure='',setupPromise=null,closedWatch=null;
+let micReserve=null,micPreparation=null,micPermission='pending',setupStarted=false,setupFailure='',setupPromise=null,closedWatch=null,gestureAudioContext=null,micEpoch=0;
 const CORPORATE_ENDPOINT="https://script.google.com/a/macros/gocsa.com.mx/s/AKfycbwI2KIFH-JhVWB9bkjvV9WfeI42nEfXzNIePXQ3PybCz5BNA5kg8Z1cKYMkoZsn9Q7b/exec";
 endpointField.value=CORPORATE_ENDPOINT;
 endpointField.readOnly=true;
 function statusText(text,retry=false){status.textContent=text;check.hidden=!retry;check.disabled=false;}
 function micReady(){return !!micReserve&&micReserve.getAudioTracks().some(t=>t.readyState==='live');}
-function releaseReserve(){if(micReserve){micReserve.getTracks().forEach(t=>t.stop());micReserve=null;}}
+function releaseReserve(){micEpoch++;micPreparation=null;if(micReserve){micReserve.getTracks().forEach(t=>t.stop());micReserve=null;}}
 function showPreparation(){
  const mic=micReady()?'Micrófono listo':micPermission==='denied'?'Micrófono sin permiso':'Preparando micrófono…';
  const account=authPopup&&!authPopup.closed&&peer;
- if(account&&micReady()){statusText('Ensayo listo · Micrófono preparado · Avatar apagado');return;}
+ if(account&&micReady()){statusText('Ensayo preparado');return;}
  if(setupFailure){check.textContent='Reintentar preparación';statusText(setupFailure+' · '+mic,true);return;}
  if(account){check.textContent='Habilitar micrófono';statusText('Sesión lista · '+mic,micPermission==='denied');return;}
  if(setupStarted&&authPromise){statusText('Preparando ensayo · '+mic);return;}
@@ -26,16 +26,21 @@ function prepareMic(retry=false){
  if(micPreparation)return micPreparation;
  if(micPermission==='denied'&&!retry)return Promise.resolve(null);
  micPermission='pending';showPreparation();
- if(!navigator.mediaDevices?.getUserMedia){micPermission='denied';showPreparation();return Promise.resolve(null);}
- micPreparation=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false}).then(stream=>{
-   micReserve=stream;for(const t of stream.getAudioTracks()){t.enabled=false;t.addEventListener('ended',()=>{if(micReserve===stream){releaseReserve();micPermission='denied';showPreparation();}});}
+ const epoch=++micEpoch;
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){micPermission='denied';showPreparation();return Promise.resolve(null);}
+ let timer;const capture=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1},video:false}).then(stream=>{if(epoch!==micEpoch){stream.getTracks().forEach(t=>t.stop());return null;}return stream;});
+ micPreparation=Promise.race([capture,new Promise(resolve=>{timer=setTimeout(()=>{if(epoch===micEpoch){micEpoch++;micPermission='denied';micPreparation=null;showPreparation();}resolve(null);},20000);})]).then(stream=>{
+   if(!stream||epoch!==micEpoch)return null;micReserve=stream;for(const t of stream.getAudioTracks()){t.enabled=false;t.addEventListener('ended',()=>{if(micReserve===stream){releaseReserve();micPermission='denied';showPreparation();}});}
    micPermission='granted';return stream;
- }).catch(()=>{micPermission='denied';return null;}).finally(()=>{micPreparation=null;showPreparation();});
+ }).catch(()=>{if(epoch===micEpoch)micPermission='denied';return null;}).finally(()=>{clearTimeout(timer);if(epoch===micEpoch){micPreparation=null;showPreparation();}});
  return micPreparation;
 }
 function preparedAudio(){if(!micReady())throw Error('El micrófono no está preparado. Usa Habilitar micrófono en la barra superior.');const stream=micReserve.clone();for(const t of stream.getAudioTracks())t.enabled=true;return stream;}
+// Mismo desbloqueo de audio por gesto que utiliza Instructor Virtual ECO.
+function prepareAudioFromGesture(){try{const AudioAPI=window.AudioContext||window.webkitAudioContext;if(AudioAPI){if(!gestureAudioContext||gestureAudioContext.state==='closed')gestureAudioContext=new AudioAPI();const ctx=gestureAudioContext;if(ctx.state!=='running'){ctx.resume()?.catch(()=>{});const source=ctx.createBufferSource();source.buffer=ctx.createBuffer(1,128,ctx.sampleRate);source.connect(ctx.destination);source.onended=()=>source.disconnect();source.start();}}}catch{}}
+document.addEventListener('pointerdown',prepareAudioFromGesture,{capture:true,passive:true});
 function prepareEvent(){
- if(setupPromise)return setupPromise;
+ prepareAudioFromGesture();if(setupPromise)return setupPromise;
  setupStarted=true;setupFailure='';
  // Abrir la sesión de Google dentro del único clic de preparación. Nunca desde un bloque posterior.
  const auth=ensureConnected();const mic=prepareMic(true);
@@ -85,7 +90,7 @@ async function startLive(b){
  try{
   // Reutilizar exclusivamente la preparación inicial. No abrir otra ventana durante el evento.
   if(!setupStarted){throw Error('Pulsa Iniciar ensayo una sola vez en la parte superior.');}
-  const auth=setupPromise?await setupPromise:credentials();if(!alive(s))return;s.auth=auth;
+  const auth=setupPromise?await setupPromise:credentials();if(!alive(s))return;s.auth=auth;if(!micReady())throw Error('Habilita el micrófono antes de iniciar el diálogo.');
   message('Preparando sesión del avatar…');
   await closing;if(!alive(s))return;
   const sdk=await loadSDK();if(!alive(s))return;
@@ -117,5 +122,5 @@ updateButtons();
 // Solicitar solo el micrófono al cargar. No grabar ni iniciar LiveAvatar.
 showPreparation();prepareMic().catch(()=>{});
 closedWatch=setInterval(()=>{if(setupStarted&&authPopup?.closed&&peer){resetRelay();setupFailure='La sesión de Google se cerró. Reanuda el ensayo.';showPreparation();}},2000);
-window.addEventListener('beforeunload',()=>{clearInterval(closedWatch);releaseReserve();});
+window.addEventListener('beforeunload',()=>{clearInterval(closedWatch);releaseReserve();try{gestureAudioContext?.close()?.catch(()=>{});}catch{}});
 })();
