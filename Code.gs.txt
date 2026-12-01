@@ -1,33 +1,7 @@
-// AvatarECO v1.6 - avatar y voz fijos; solo OPENAI_API_KEY y LIVEAVATAR_API_KEY.
-// Implementar como propietario, acceso solo a usuarios de su organización.
-var ECO_ORIGIN_='https://ascenzotech.github.io';
-function requireCompany_(){
-  var active=String(Session.getActiveUser().getEmail()||'').toLowerCase(),owner=String(Session.getEffectiveUser().getEmail()||'').toLowerCase(),domain=owner.split('@')[1];
-  if(!domain||/^(gmail\.com|googlemail\.com)$/.test(domain)||!active||active.split('@')[1]!==domain)throw new Error('Abre la aplicación con tu cuenta corporativa de Google. Verifica el acceso de la implementación.');
-  return active;
-}
-function doGet(e){
-  try{requireCompany_();var nonce=String(e&&e.parameter&&e.parameter.eco||'');if(!/^[a-f0-9]{32}$/.test(nonce))return HtmlService.createHtmlOutput('<h2>AvatarECO</h2><p>Abre la consola de GitHub y pulsa Conectar cuenta corporativa.</p>');
-    var html='<!doctype html><html lang="es"><meta charset="utf-8"><title>AvatarECO · Conexión</title><body style="font:16px system-ui;padding:24px;color:#20252e"><h2>AvatarECO</h2><p id="state">Conectando cuenta corporativa…</p><p>Mantén abierta esta ventana durante el ensayo. Puedes regresar a la consola.</p><button id="retry">Reconectar</button><script>'+bridgeSource_()+'</script></body></html>';
-    html=html.replace('__ECO_NONCE__',JSON.stringify(nonce)).replace('__ECO_ORIGIN__',JSON.stringify(ECO_ORIGIN_));
-    return HtmlService.createHtmlOutput(html).setTitle('AvatarECO · Conexión corporativa');
-  }catch(err){return HtmlService.createHtmlOutput('<h2>Acceso corporativo requerido</h2><p>Selecciona tu cuenta de Google de la empresa y revisa los permisos de la implementación.</p>');}
-}
-function bridgeSource_(){
-  // El popup conserva la sesión de Google; nunca se envían claves API ni cookies a GitHub.
-  return (function(){
-    const nonce=__ECO_NONCE__,origin=__ECO_ORIGIN__,state=document.getElementById('state');
-    let peer=null;
-    function hello(){try{peer=window.top.opener;if(!peer||peer.closed)throw Error();peer.postMessage({eco:'ready',nonce},origin);state.textContent='Cuenta corporativa conectada. Regresa a la consola.';}catch(e){state.textContent='No se encontró la consola. Vuelve a abrir la conexión desde AvatarECO.';}}
-    window.addEventListener('message',event=>{
-      const q=event.data;if(event.origin!==origin||event.source!==peer||!q||q.eco!=='request'||q.nonce!==nonce||typeof q.id!=='string')return;
-      const reply=d=>{try{peer.postMessage({eco:'response',nonce,id:q.id,data:d},origin);}catch(e){}};
-      google.script.run.withSuccessHandler(reply).withFailureHandler(e=>reply({ok:false,error:String(e.message||'Error del motor')})).ecoRpc(q.payload);
-    });
-    document.getElementById('retry').onclick=hello;hello();
-  }).toString().replace(/^function\s*\(\)\s*\{/,'(function(){').replace(/\}$/, '})();');
-}
-function doPost(){return json_({ok:false,error:'Conecta mediante la sesión corporativa desde AvatarECO.'});}
+// AvatarECO v2.1 - comunicación directa, sin autenticación adicional.
+// Implementar como propietario, acceso Cualquier persona. Claves en propiedades del script.
+function doGet(){return json_({ok:true,configured:!!(prop_('OPENAI_API_KEY')&&prop_('LIVEAVATAR_API_KEY')),version:'2.1'});}
+function doPost(e){try{var raw=e&&e.postData&&e.postData.contents||'';if(raw.length>8500000)throw new Error('Solicitud demasiado grande.');return json_(ecoRpc_(JSON.parse(raw)));}catch(err){return json_({ok:false,error:String(err.message||'Error del motor').slice(0,250)});}}
 function catalog_(path){var r=UrlFetchApp.fetch('https://api.liveavatar.com/v1/'+path,{headers:{'X-API-KEY':prop_('LIVEAVATAR_API_KEY',true)},muteHttpExceptions:true});if(r.getResponseCode()!==200)throw new Error('LiveAvatar catálogo: HTTP '+r.getResponseCode());return JSON.parse(r.getContentText()).data||{};}
 function list_(path){var all=[];for(var page=1;page<=10;page++){var data=catalog_(path+(path.indexOf('?')<0?'?':'&')+'page='+page+'&page_size=100');all=all.concat(data.results||[]);if(!data.next)break;}return all;}
 function provision_(){
@@ -49,10 +23,9 @@ function prop_(name,required){var v=PropertiesService.getScriptProperties().getP
 function limit_(action){var lock=LockService.getScriptLock();if(!lock.tryLock(3000))throw new Error('Motor ocupado. Reintenta.');try{var p=PropertiesService.getScriptProperties(),k='RATE_'+action+'_'+Utilities.formatDate(new Date(),'GMT','yyyyMMddHHmm'),c=CacheService.getScriptCache(),n=Number(c.get(k)||0),max=action==='start'?3:action==='turn'?12:20;if(n>=max)throw new Error('Límite temporal de solicitudes.');c.put(k,String(n+1),120);}finally{lock.releaseLock();}}
 function text_(x,max){if(typeof x!=='string'||x.length>max)throw new Error('Texto inválido o demasiado largo.');return x;}
 function api_(url,key,body,service,form){var headers=service==='LiveAvatar'?{'X-API-KEY':key}:{Authorization:'Bearer '+key};var o={method:'post',headers:headers,muteHttpExceptions:true};if(form){o.payload=body;}else{o.contentType='application/json';o.payload=JSON.stringify(body);}var r=UrlFetchApp.fetch(url,o),status=r.getResponseCode();if(status<200||status>=300)throw new Error(service+' respondió HTTP '+status+'. Revisa las credenciales, el plan y la configuración.');try{return JSON.parse(r.getContentText());}catch(e){throw new Error('Respuesta inválida de '+service);}}
-function ecoRpc(q){try{
- requireCompany_();
+function ecoRpc_(q){try{
  if(!q||typeof q!=='object'||JSON.stringify(q).length>8500000)throw new Error('Solicitud inválida.');
- if(q.action==='check'){var cfg=provision_();return {ok:true,configured:true,version:'1.6',avatar:cfg.name,voice:cfg.voiceName};}
+ if(q.action==='check'){return {ok:true,configured:!!(prop_('OPENAI_API_KEY')&&prop_('LIVEAVATAR_API_KEY')),version:'2.1'};}
  if(q.action==='start'){
   limit_('start');
   var cfg=provision_();
