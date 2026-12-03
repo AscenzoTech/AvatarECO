@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server.cjs",
-    "check": "node --check server.cjs && node --check avatar-lite.cjs"
+    "check": "node --check server.cjs && node --check avatar-lite.cjs",
+    "test": "node --test test.cjs"
   },
   "dependencies": {
     "ws": "8.23.1"
