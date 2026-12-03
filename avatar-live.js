@@ -1,4 +1,4 @@
-/* AvatarECO v3.0.5 — corte seguro y continuidad de audio. */
+/* AvatarECO v3.0.6 — arranque único de consola en vivo. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -325,6 +325,7 @@ $('ecoSilence').value=String(silenceMs);$('ecoSilence').onchange=()=>{silenceMs=
 $('openProjection').addEventListener('click',bindProjectionClose);
 window.addEventListener('beforeunload',dispose);
 render();
+showStandby('Producción preparada');document.body.classList.remove('eco-booting');fitText($('script'));fitText($('opening'));fitText($('followups'));
 // Preparar interfaz completa antes de consultar el motor. No grabar ni iniciar LiveAvatar.
 showPreparation();if(!LIVE_BACKEND)prepareMic().catch(()=>{});connectMotor().catch(()=>{});if(!LIVE_BACKEND)void loadSDK().catch(()=>{});
 window.addEventListener('beforeunload',()=>{releaseReserve();try{gestureAudioContext?.close()?.catch(()=>{});}catch{}});

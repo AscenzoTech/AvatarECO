@@ -6,7 +6,7 @@ function deadline(p,ms,label){let t;return Promise.race([p,new Promise((_,reject
 function baseUrl(){
  const v=new URL(location.href).searchParams.get('liveBackend');
  if(v){const u=new URL(v);if(u.protocol!=='https:')throw Error('El motor requiere HTTPS');return u.origin;}
- return location.hostname.endsWith('.onrender.com')?location.origin:'';
+ return location.hostname==='avatereco-live.onrender.com'?location.origin:'https://avatereco-live.onrender.com';
 }
 async function post(base,path,body,signal){const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal});const d=await r.json();if(!r.ok)throw Error(d.error+(d.upstreamStatus?' (HTTP '+d.upstreamStatus+')':''));return d;}
 function encode(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
