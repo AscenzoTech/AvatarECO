@@ -1,0 +1,11 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {server,active}=require('./server.cjs');
+let url;
+test.before(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;});
+test.after(async()=>{await new Promise(r=>server.close(r));});
+test('health no revela claves',async()=>{const r=await fetch(url+'/health');assert.equal(r.status,200);const d=await r.json();assert.equal(d.ok,true);assert.equal(d.model,'gpt-live-1.1');assert.equal(JSON.stringify(d).includes(process.env.OPENAI_API_KEY||'NO_API_KEY_CONFIGURED'),false);});
+test('rechaza origen ajeno',async()=>{const r=await fetch(url+'/health',{headers:{Origin:'https://ejemplo.invalid'}});assert.equal(r.status,403);});
+test('no hay login ni contraseña',async()=>{const r=await fetch(url+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});assert.equal(r.status,404);});
+test('cierre idempotente de handle inexistente',async()=>{const r=await fetch(url+'/api/live/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:'invalid'})});assert.equal(r.status,200);assert.equal((await r.json()).closed,false);assert.equal(active.size,0);});
