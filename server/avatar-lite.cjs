@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const URL_BASE='https://api.liveavatar.com/v1/sessions';
 function avatarConfigured(env){return !!String(env.LIVEAVATAR_API_KEY||'').trim()&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(env.AVATAR_ECO_ID||'').trim());}
 function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fetch}){
- let socket=null,id=null,closing=false,started=false,mediaReady=false,controlReady=false,stopping=false,utterance=null,playing=new Set(),pcm=Buffer.alloc(0),first=true,heartbeat=null,stopTask=null,stage='token';
+ let socket=null,id=null,closing=false,started=false,mediaReady=false,controlReady=false,stopping=false,utterance=null,pcm=Buffer.alloc(0),first=true,heartbeat=null,stopTask=null,stage='token';
  function stopRemote(){
   if(!id||stopTask)return stopTask;
   stopTask=fetcher(URL_BASE+'/stop',{method:'POST',headers:{'X-API-KEY':env.LIVEAVATAR_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session_id:id,reason:'USER_CLOSED'}),signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)console.warn('LiveAvatar stop HTTP',r.status);}).catch(()=>console.warn('LiveAvatar stop not confirmed'));
@@ -36,8 +36,8 @@ function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fe
     const e=JSON.parse(raw.toString());
     if(e.type==='session.state_updated'&&e.state==='connected'&&!controlReady){controlReady=true;report('control-connected');heartbeat=setInterval(()=>command('session.keep_alive'),120000);announce();}
     else if(e.type==='agent.speak_started'){send('avatar_speak_start',{utterance:e.source_event_id});}
-    else if(e.type==='agent.speak_ended'){playing.delete(e.source_event_id);onEnd({utterance:e.source_event_id});}
-    else if(e.type==='agent.speak_interrupted'){playing.delete(e.source_event_id);onEnd({interrupted:true,utterance:e.source_event_id});}
+    else if(e.type==='agent.speak_ended'){onEnd({utterance:e.source_event_id});}
+    else if(e.type==='agent.speak_interrupted'){onEnd({interrupted:true,utterance:e.source_event_id});}
     else if(e.type==='agent.audio_buffer_cleared'){send('avatar_interrupted');}
     else if(e.type==='error')fail('provider-error');
    }catch(_){fail();}});
@@ -46,13 +46,13 @@ function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fe
  }
  function push(encoded){
   if(closing||!controlReady||!mediaReady)return false;
-  if(!utterance){utterance=randomUUID();playing.add(utterance);first=true;pcm=Buffer.alloc(0);}
+  if(!utterance){utterance=randomUUID();first=true;pcm=Buffer.alloc(0);}
   pcm=Buffer.concat([pcm,Buffer.from(encoded,'base64')]);
   while(pcm.length>=(first?28800:48000)){const len=first?28800:48000;const chunk=pcm.subarray(0,len);pcm=pcm.subarray(len);first=false;if(!command('agent.speak',{event_id:utterance,audio:chunk.toString('base64')}))return false;}
   return true;
  }
  function end(){if(!utterance)return false;const id=utterance;if(pcm.length&&!command('agent.speak',{event_id:id,audio:pcm.toString('base64')}))return false;pcm=Buffer.alloc(0);utterance=null;first=true;return command('agent.speak_end');}
- function interrupt(){utterance=null;pcm=Buffer.alloc(0);first=true;playing.clear();return command('agent.interrupt');}
+ function interrupt(){utterance=null;pcm=Buffer.alloc(0);first=true;return command('agent.interrupt');}
  return {start,close,command,push,end,interrupt,get ready(){return !closing&&controlReady&&mediaReady;},get closed(){return closing;},media(ok,reason){if(!ok){const r=['sdk','room','video','audio','timeout','disconnected'].includes(reason)?reason:'unknown';fail('browser-'+r);return;}if(!mediaReady){mediaReady=true;report('media-ready');announce();}}};
 }
 module.exports={avatarConfigured,createAvatar};
