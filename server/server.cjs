@@ -6,7 +6,7 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
-const VERSION='0.2.0-gpt-live-lite';
+const VERSION='0.2.1-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -19,7 +19,7 @@ const active=new Map();
 const now=()=>Date.now();
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
 function cors(req,res){const o=req.headers.origin;if(o&&!allowedOrigins.has(o))return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
-async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>160000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
+async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>512000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
 async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
 async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
 function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'webrtc-pcm-browser'};}
@@ -42,7 +42,8 @@ async function handler(req,res){
   const handle=String(body.handle||''),item=active.get(handle);
   if(!item||!item.avatar?.ready||item.starting||item.id)return send(res,409,{error:'Primero prepara el avatar; una sesión por diálogo'});
   if(typeof body.sdp!=='string'||!body.sdp.startsWith('v=0')||!body.sdp.includes('m=audio')||body.sdp.length>120000)return send(res,400,{error:'SDP WebRTC no válido'});
-  const instructions=typeof body.instructions==='string'?body.instructions.slice(0,12000):'';
+  const instructions=typeof body.instructions==='string'?body.instructions:'';
+  if(instructions.length>90000)return send(res,413,{error:'El prompt completo supera los 90 000 caracteres; reduce el contexto antes de iniciar. No se recortó silenciosamente.'});
   const opening=typeof body.opening==='string'?body.opening.slice(0,1600):'';
   const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
   if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];

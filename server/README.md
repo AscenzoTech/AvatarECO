@@ -38,3 +38,6 @@ Documentación: https://developers.openai.com/api/docs/guides/voice-webrtc ; htt
 
 ## Reversión
 La rama respaldo-pre-gpt-live conserva el commit 9b88b0b3325e244e531fa8a843f0dacf9e2d6860. La página estable y Apps Script previos quedan intactos. Para abandonar el ensayo, cerrar sesiones y suspender el servicio nuevo. No fusionar antes de validación por el operador.
+
+## 2.9.1 — controles y contexto del café
+Play prepara y lanza el diálogo cuando no hay sesión; durante la conversación el mismo botón alterna micrófono abierto y silenciado. Stop termina GPT-Live y LiveAvatar, incluso si el avatar aún se prepara. Los videos locales y la selección de bloques mantienen sus controles. La pausa no corta la respuesta que ya está pronunciando el avatar ni termina la sesión. El modo café recibe el contexto general, programa completo (guiones, aperturas, instrucciones y seguimientos como referencia), estado de cada bloque, registros confirmados y observaciones. El contexto de café prevalece: sin encuestas ni ejecución del guion del encuentro. Prompt completo visible en el panel izquierdo. El servidor deja de recortar a 12 000 caracteres y rechaza expresamente contextos mayores de 90 000 caracteres. Reversión: commit 954cdfb47706a65f07abb6390e1165b30a8591bc.
