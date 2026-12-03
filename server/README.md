@@ -64,3 +64,6 @@ GPT-Live requiere entrada activa aun durante una apertura. Para locución, Web A
 
 ## v3.0.3 — identidad escénica de la conductora
 Se aplica una identidad permanente de maestra de ceremonias profesional, alegre, optimista y expresiva a locuciones, diálogos, improvisaciones y café, incluso con contexto antiguo guardado localmente. Dirección vocal específica por bloque. Guiones originales, modelo, voz, transporte de audio y controles sin cambios. Verificar expresividad auditiva en ensayo real. Reversión: e255fff6e4aa14d265383d3c50c651d96784a4ee.
+
+## v3.0.4 — transición de escucha a diálogo
+Seleccionar otro paso desde una escucha activa registra la finalización de esa escucha, libera el bloque sin desconectar el avatar y habilita Play. Seleccionar otro paso durante una intervención permite cerrar la anterior al pulsar Play; Stop conserva una selección posterior. Play autoriza expresamente la apertura de los diálogos sin esperar otro saludo. Los textos originales y la identidad escénica se conservan. Prueba simulada de escenas 1–3, incluida apertura de Francisco y selección posterior. Reversión: c52b872eeb49515f7b39a1bc852ce657a9d9091d.
