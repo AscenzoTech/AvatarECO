@@ -72,7 +72,8 @@ class EcoLiveBridge{
   ch.onclose=()=>{if(!this.closed)this.fail(Error('Canal GPT-Live cerrado'));};
   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed'&&!this.closed)this.fail(Error('WebRTC GPT-Live desconectado'));};
   pc.ontrack=e=>{if(e.track.kind==='audio'&&!this.closed)this.capture(e.track);};
-  for(const t of this.mic.getAudioTracks()){t.enabled=true;pc.addTrack(t,this.mic);}
+  // Play confirma la conexión antes de habilitar la captura; beginOpening habilita después.
+  for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}
   const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
   if(pc.iceGatheringState!=='complete')await deadline(new Promise(resolve=>{const f=()=>{if(pc.iceGatheringState==='complete'){pc.removeEventListener('icegatheringstatechange',f);resolve();}};pc.addEventListener('icegatheringstatechange',f);}),10000,'No se completó la conexión de red (ICE)');
   if(this.closed)throw Error('Sesión cerrada');
