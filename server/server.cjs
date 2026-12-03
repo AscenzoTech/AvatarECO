@@ -74,9 +74,9 @@ wss.on('connection',(ws,req,handle)=>{
  item.avatar=avatar;
  ws.on('message',raw=>{
   let message;try{message=JSON.parse(raw.toString());}catch{return;}
-  if(!active.has(handle))return;
+  if(!active.has(handle)||!message||typeof message!=='object')return;
   if(message.type==='media_ready')avatar.media(message.ok===true,message.reason);
-  else if(message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<700000){if(!avatar.push(message.audio))emit('bridge_backpressure');}
+  else if(message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<=16000&&/^[A-Za-z0-9+/]+={0,2}$/.test(message.audio)){if(!avatar.push(message.audio))emit('bridge_backpressure');}
   else if(message.type==='end')avatar.end();
   else if(message.type==='interrupt')avatar.interrupt();
   else if(message.type==='listening')avatar.command(message.on?'agent.start_listening':'agent.stop_listening');
