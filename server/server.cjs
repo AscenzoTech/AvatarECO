@@ -4,7 +4,7 @@ const http=require('node:http');
 const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
-const VERSION='0.1.0-gpt-live-lite';
+const VERSION='0.2.0-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -23,23 +23,31 @@ async function handler(req,res){
  if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
  if(req.method==='OPTIONS')return send(res,204,{});
  if(req.method==='GET'&&pathname==='/health')return send(res,200,health());
- if(req.method!=='POST'||!['/api/live/start','/api/live/stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
+ if(req.method!=='POST'||!['/api/live/prepare','/api/live/start','/api/live/stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
  if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'Se requiere JSON'});
  try{
   const body=await json(req);
   if(pathname==='/api/live/stop'){return send(res,200,{closed:await stop(String(body.handle||''))});}
   if(!process.env.OPENAI_API_KEY||!avatarConfigured(process.env))return send(res,503,{error:'Configura OPENAI_API_KEY, LIVEAVATAR_API_KEY y AVATAR_ECO_ID en Render'});
-  if(active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
+  if(pathname==='/api/live/prepare'){
+   if(active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
+   const handle=randomBytes(24).toString('hex');const timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);timer.unref?.();active.set(handle,{id:null,timer,avatar:null,ws:null,created:now(),starting:false});return send(res,201,{handle,maxSessionSeconds:MAX_SECONDS});
+  }
+  const handle=String(body.handle||''),item=active.get(handle);
+  if(!item||!item.avatar?.ready||item.starting||item.id)return send(res,409,{error:'Primero prepara el avatar; una sesión por diálogo'});
   if(typeof body.sdp!=='string'||!body.sdp.startsWith('v=0')||!body.sdp.includes('m=audio')||body.sdp.length>120000)return send(res,400,{error:'SDP WebRTC no válido'});
   const instructions=typeof body.instructions==='string'?body.instructions.slice(0,12000):'';
-  const session={model:MODEL,instructions:instructions||'Habla en español de México, con cercanía, naturalidad y brevedad. No conviertas una charla informal en una entrevista.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}}};
+  const opening=typeof body.opening==='string'?body.opening.slice(0,1600):'';
+  const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
+  if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
+  item.starting=true;
   const start=now();
   const upstream=await fetch(OPENAI,{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session,transport:{type:'webrtc',sdp:body.sdp}}),signal:AbortSignal.timeout(25000)});
-  if(!upstream.ok){console.warn('GPT-Live start HTTP',upstream.status);return send(res,502,{error:'OpenAI rechazó la negociación WebRTC',upstreamStatus:upstream.status});}
+  if(!upstream.ok){item.starting=false;console.warn('GPT-Live start HTTP',upstream.status);return send(res,502,{error:'OpenAI rechazó la negociación WebRTC',upstreamStatus:upstream.status});}
   const data=await upstream.json(),id=data?.session?.id,answer=data?.transport?.sdp;
-  if(typeof id!=='string'||typeof answer!=='string'){if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
-  const handle=randomBytes(24).toString('hex'),timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);
-  timer.unref?.();active.set(handle,{id,timer,avatar:null,ws:null,created:start});
+  if(typeof id!=='string'||typeof answer!=='string'){item.starting=false;if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
+  if(active.get(handle)!==item){await hangup(id);return send(res,409,{error:'La preparación fue cancelada'});}
+  item.id=id;item.starting=false;clearTimeout(item.timer);item.timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);item.timer.unref?.();
   return send(res,201,{handle,sdp:answer,model:MODEL,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
  }catch(e){console.error('AvatarECO API',e.message);if(!res.headersSent)send(res,e.status||502,{error:e.status?e.message:'Fallo de comunicación con el proveedor'});}
 }
@@ -55,7 +63,7 @@ server.on('upgrade',(req,socket,head)=>{
 wss.on('connection',(ws,req,handle)=>{
  const item=active.get(handle);if(!item){ws.close();return;}item.ws=ws;
  const emit=(type,data={})=>{if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify({type,...data}));};
- const avatar=createAvatar({env:process.env,WS:WebSocket,send:(type,data)=>emit(type,data),onReady:()=>emit('avatar_ready'),onEnd:(info)=>emit('avatar_speak_end',info||{}),onFailure:(reason)=>emit('avatar_error',{reason}),maxSeconds:MAX_SECONDS});
+ const avatar=createAvatar({env:process.env,WS:WebSocket,send:(type,data)=>emit(type,data),onReady:()=>emit('avatar_ready'),onEnd:(info)=>emit('avatar_speak_end',info||{}),onFailure:(reason)=>{emit('avatar_error',{reason});void stop(handle);},maxSeconds:MAX_SECONDS});
  item.avatar=avatar;
  ws.on('message',raw=>{
   let message;try{message=JSON.parse(raw.toString());}catch{return;}
@@ -63,7 +71,8 @@ wss.on('connection',(ws,req,handle)=>{
   if(message.type==='media_ready')avatar.media(message.ok===true,message.reason);
   else if(message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<700000){if(!avatar.push(message.audio))emit('bridge_backpressure');}
   else if(message.type==='end')avatar.end();
-  else if(message.type==='interrupt'){emit('bridge_notice',{detail:'Interrupción solicitada: el comando de cancelación requiere verificación con LiveAvatar'});}
+  else if(message.type==='interrupt')avatar.interrupt();
+  else if(message.type==='listening')avatar.command(message.on?'agent.start_listening':'agent.stop_listening');
  });
  ws.on('close',()=>{if(active.get(handle)===item)void stop(handle);});
  ws.on('error',()=>{if(active.get(handle)===item)void stop(handle);});
