@@ -1,0 +1,16 @@
+{
+  "name": "avatereco-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Motor de ensayo GPT-Live 1.1 y LiveAvatar LITE (AvatarECO)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.cjs",
+    "check": "node --check server.cjs && node --check avatar-lite.cjs"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  }
+}
