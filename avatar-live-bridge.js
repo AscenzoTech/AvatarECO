@@ -53,7 +53,7 @@ class EcoLiveBridge{
   if(!this.media.getVideoTracks().length||!this.media.getAudioTracks().length)throw Error('LiveKit no entregó ambas pistas');
   this.send('media_ready',{ok:true});
  }
- attach(video){if(this.closed)throw Error('Sesión cerrada');video.srcObject=this.media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
+ attach(video){if(this.closed)throw Error('Sesión cerrada');let media=this.media;const track=this.media.getAudioTracks()[0];if(track&&this.ctx?.state==='running'){if(this.gainTrack!==track){for(const n of this.gainNodes||[])try{n.disconnect();}catch{};const source=this.ctx.createMediaStreamSource(new MediaStream([track])),gain=this.ctx.createGain(),compressor=this.ctx.createDynamicsCompressor(),dest=this.ctx.createMediaStreamDestination();gain.gain.value=1.8;compressor.threshold.value=-12;compressor.ratio.value=4;source.connect(gain);gain.connect(compressor);compressor.connect(dest);this.gainNodes=[source,gain,compressor];this.gainTrack=track;this.gainStream=dest.stream;}media=new MediaStream([...this.media.getVideoTracks(),...this.gainStream.getAudioTracks()]);}video.srcObject=media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
  async begin(opening,context){
   if(this.closed||!this.ready||this.pc)throw Error('Sesión no preparada o ya iniciada');
   if(!this.ctx||!this.ctx.audioWorklet)throw Error('El navegador no admite AudioWorklet');
@@ -99,8 +99,8 @@ class EcoLiveBridge{
   if(this.closed)return;this.closed=true;this.abort.abort();this.mute(true);
   try{if(this.ch?.readyState==='open')this.ch.send(JSON.stringify({type:'session.close'}));}catch{}
   try{this.pc?.close();}catch{}
-  for(const n of [this.source,this.pcm,this.zero])try{n?.disconnect();}catch{}
-  if(this.pcm)this.pcm.port.onmessage=null;
+  for(const n of [this.source,this.pcm,this.zero,...(this.gainNodes||[])])try{n?.disconnect();}catch{}
+  if(this.pcm)this.pcm.port.onmessage=null;for(const t of this.gainStream?.getTracks()||[])t.stop();
   try{this.ws?.close();}catch{}
   try{await this.room?.disconnect();}catch{}
   if(this.handle)await post(this.base,'/api/live/stop',{handle:this.handle}).catch(()=>{});
