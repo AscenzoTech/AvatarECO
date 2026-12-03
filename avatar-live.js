@@ -1,4 +1,4 @@
-/* AvatarECO v3.0.4 — transición explícita entre bloques de conducción. */
+/* AvatarECO v3.0.5 — corte seguro y continuidad de audio. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -192,7 +192,7 @@ function flushLive(s){for(const e of Object.values(s?.liveTranscript||{})){clear
 function normalizeSpoken(str){return String(str||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
 async function finishIntervention(advance=true,confirmBlock=true){
  if(voiceEnding)return;transportEpoch++;const s=live,b=s?.block||(activeId&&byId(activeId));voiceEnding=true;playPending=false;
- if(s){clearTimeout(s.voiceStartTimer);try{s.session.mute(true);}catch{}flushLive(s);lastConversation=s;stopObserving(s);clearInterval(s.videoWatch);}
+ if(s){clearTimeout(s.voiceStartTimer);try{s.session.silenceOutput?.();s.session.mute(true);}catch{}flushLive(s);lastConversation=s;stopObserving(s);clearInterval(s.videoWatch);}
  live=null;activeId=null;mode='Cerrando intervención';updateButtons();
  try{if(presence)await presence.stopVoice();if(b&&confirmBlock&&!completed(b.id)){
   if(b.type==='speech'){const spoken=(s?.history||[]).filter(x=>x.role==='assistant').map(x=>x.content).join(' ');const exact=!!s?.speechStarted&&!!normalizeSpoken(spoken)&&normalizeSpoken(spoken)===normalizeSpoken(b.script);
@@ -201,7 +201,7 @@ async function finishIntervention(advance=true,confirmBlock=true){
  }
  if(b&&!b.manual&&advance&&current().id===b.id&&!manualCue){const idx=config.blocks.findIndex(x=>x.id===b.id);if(idx>=0&&idx+1<config.blocks.length)baseSelect(idx+1);else programEnded=true;}
  manualCue=false;if(freeMode){manualBlock=null;ensureFreeDraft();}
- }catch(e){advance=false;const bridge=presence;presence=null;try{await bridge?.stop();}catch{}if(projectionVideo){projectionVideo.srcObject=null;projectionVideo.pause();}showStandby();voiceEnding=false;mode='Cierre no confirmado · avatar detenido';render();message('No se confirmó el cierre de OpenAI; se detuvo el avatar por seguridad. '+e.message,true);return;}finally{if(voiceEnding){voiceEnding=false;mode=presence?'Avatar en espera · OpenAI desconectado':'Evento sin conexión';render();message(b?.type==='speech'&&confirmBlock&&!s?.speechStarted?'No se inició la locución. El bloque sigue pendiente; pulsa Play para reintentar.':presence?'Intervención cerrada. El avatar sigue visible y en silencio.':'Intervención cerrada.',b?.type==='speech'&&confirmBlock&&!s?.speechStarted);}}
+ }catch(e){advance=false;const bridge=presence;presence=null;try{await bridge?.stop();}catch{}if(projectionVideo){projectionVideo.srcObject=null;projectionVideo.pause();}showStandby();voiceEnding=false;mode='Cierre no confirmado · avatar detenido';render();message('No se confirmó el cierre de la voz o el vaciado de audio; se detuvo el avatar por seguridad. '+e.message,true);return;}finally{if(voiceEnding){voiceEnding=false;mode=presence?'Avatar en espera · OpenAI desconectado':'Evento sin conexión';render();message(b?.type==='speech'&&confirmBlock&&!s?.speechStarted?'No se inició la locución. El bloque sigue pendiente; pulsa Play para reintentar.':presence?'Intervención cerrada. El avatar sigue visible y en silencio.':'Intervención cerrada.',b?.type==='speech'&&confirmBlock&&!s?.speechStarted);}}
 }
 async function powerEvent(){prepareAudioFromGesture();if(presenceTask||voiceEnding)return;if(!presence){try{await startPresence();}catch(e){message(e.message,true);}return;}
  if(!confirm('¿Finalizar el evento y desconectar por completo el avatar?'))return;

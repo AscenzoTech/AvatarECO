@@ -4,15 +4,19 @@ const URL_BASE='https://api.liveavatar.com/v1/sessions';
 function avatarConfigured(env){return !!String(env.LIVEAVATAR_API_KEY||'').trim()&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(env.AVATAR_ECO_ID||'').trim());}
 function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fetch}){
  let socket=null,id=null,closing=false,started=false,mediaReady=false,controlReady=false,stopping=false,utterance=null,pcm=Buffer.alloc(0),first=true,heartbeat=null,stopTask=null,stage='token';
+ let tailTimer=null,clearWait=null,audioSent=false,desiredListening=false,voiceToken=null;const utteranceOwners=new Map();
  function stopRemote(){
   if(!id||stopTask)return stopTask;
   stopTask=fetcher(URL_BASE+'/stop',{method:'POST',headers:{'X-API-KEY':env.LIVEAVATAR_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session_id:id,reason:'USER_CLOSED'}),signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)console.warn('LiveAvatar stop HTTP',r.status);}).catch(()=>console.warn('LiveAvatar stop not confirmed'));
   return stopTask;
  }
- function close(){closing=true;clearInterval(heartbeat);try{if(socket?.readyState<2)socket.close();}catch(_){}if(id&&!stopping)void stopRemote();}
+ function close(){closing=true;clearTimeout(tailTimer);tailTimer=null;settleClear(false);clearInterval(heartbeat);try{if(socket?.readyState<2)socket.close();}catch(_){}if(id&&!stopping)void stopRemote();}
  function report(stage){console.info('[LiveAvatar LITE] '+stage);send('avatar_stage',{stage});}
  function fail(stage='control-error'){if(closing)return;report(stage);close();onFailure(stage);}
  function command(type,extra={}){if(closing||!controlReady||socket?.readyState!==1)return false;try{socket.send(JSON.stringify({type,event_id:randomUUID(),...extra}));return true;}catch(_){fail();return false;}}
+ function settleClear(ok){if(!clearWait)return;const w=clearWait;clearWait=null;clearTimeout(w.timer);w.resolve(ok);}
+ function setVoiceToken(token){voiceToken=token;desiredListening=false;}
+ function setListening(on){desiredListening=!!on;if(!audioSent&&!utterance&&!clearWait)command(on?'agent.start_listening':'agent.stop_listening');}
  function announce(){if(!closing&&controlReady&&mediaReady)onReady();}
  async function start(){
   try{
@@ -35,24 +39,45 @@ function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fe
    socket.on('message',raw=>{if(closing)return;try{
     const e=JSON.parse(raw.toString());
     if(e.type==='session.state_updated'&&e.state==='connected'&&!controlReady){controlReady=true;report('control-connected');heartbeat=setInterval(()=>command('session.keep_alive'),120000);announce();}
-    else if(e.type==='agent.speak_started'){send('avatar_speak_start',{utterance:e.source_event_id});}
-    else if(e.type==='agent.speak_ended'){onEnd({utterance:e.source_event_id});}
-    else if(e.type==='agent.speak_interrupted'){onEnd({interrupted:true,utterance:e.source_event_id});}
-    else if(e.type==='agent.audio_buffer_cleared'){send('avatar_interrupted');}
+    else if(e.type==='agent.speak_started'){const owner=utteranceOwners.get(e.source_event_id);if(owner&&owner===voiceToken&&!clearWait)send('avatar_speak_start',{utterance:e.source_event_id,voiceToken:owner});}
+    else if(e.type==='agent.speak_ended'){const owner=utteranceOwners.get(e.source_event_id);if(owner&&owner===voiceToken&&!clearWait){if(e.source_event_id!==utterance)utteranceOwners.delete(e.source_event_id);onEnd({utterance:e.source_event_id,voiceToken:owner});if(!utterance&&!utteranceOwners.size){audioSent=false;if(desiredListening)command('agent.start_listening');}}}
+    else if(e.type==='agent.speak_interrupted'){const owner=utteranceOwners.get(e.source_event_id);utteranceOwners.delete(e.source_event_id);if(owner&&owner===voiceToken&&!clearWait)onEnd({interrupted:true,utterance:e.source_event_id,voiceToken:owner});}
+    else if(e.type==='agent.audio_buffer_cleared'){if(clearWait&&e.source_event_id===clearWait.id){console.info('[LiveAvatar] vaciado confirmado');audioSent=false;utteranceOwners.clear();settleClear(true);}send('avatar_interrupted',{voiceToken});}
+    else if(e.type==='warning'){console.warn('[LiveAvatar] aviso',e.warning?.type||'sin tipo');}
     else if(e.type==='error')fail('provider-error');
    }catch(_){fail();}});
    send('avatar_media',{url:data.livekit_url,token:data.livekit_client_token});
   }catch(e){fail(stage+'-exception');}
  }
+ function sendChunk(chunk){
+  if(!utterance||!chunk.length)return true;
+  if(socket?.bufferedAmount>512000){console.warn('[LiveAvatar] cola de salida saturada');return false;}
+  utteranceOwners.set(utterance,voiceToken);audioSent=true;first=false;
+  return command('agent.speak',{event_id:utterance,audio:chunk.toString('base64')});
+ }
+ function flush(){clearTimeout(tailTimer);tailTimer=null;if(!pcm.length)return true;const chunk=pcm;pcm=Buffer.alloc(0);return sendChunk(chunk);}
  function push(encoded){
-  if(closing||!controlReady||!mediaReady)return false;
+  if(closing||!controlReady||!mediaReady||clearWait||!voiceToken)return false;
   if(!utterance){utterance=randomUUID();first=true;pcm=Buffer.alloc(0);}
-  pcm=Buffer.concat([pcm,Buffer.from(encoded,'base64')]);
-  while(pcm.length>=(first?28800:48000)){const len=first?28800:48000;const chunk=pcm.subarray(0,len);pcm=pcm.subarray(len);first=false;if(!command('agent.speak',{event_id:utterance,audio:chunk.toString('base64')}))return false;}
+  const bytes=Buffer.from(encoded,'base64');if(!bytes.length||bytes.length%2)return false;
+  pcm=Buffer.concat([pcm,bytes]);clearTimeout(tailTimer);
+  // 600 ms prebuffer, then 400 ms: the one-second previous threshold exhausted the initial lead.
+  while(pcm.length>=(first?28800:19200)){const len=first?28800:19200;const chunk=pcm.subarray(0,len);pcm=pcm.subarray(len);if(!sendChunk(chunk))return false;}
+  if(pcm.length){tailTimer=setTimeout(()=>{if(!flush()&&!closing)fail('audio-backpressure');},350);tailTimer.unref?.();}
   return true;
  }
- function end(){if(!utterance)return false;const id=utterance;if(pcm.length&&!command('agent.speak',{event_id:id,audio:pcm.toString('base64')}))return false;pcm=Buffer.alloc(0);utterance=null;first=true;return command('agent.speak_end',{event_id:id});}
- function interrupt(){utterance=null;pcm=Buffer.alloc(0);first=true;return command('agent.interrupt');}
- return {start,close,command,push,end,interrupt,get ready(){return !closing&&controlReady&&mediaReady;},get closed(){return closing;},media(ok,reason){if(!ok){const r=['sdk','room','video','audio','timeout','disconnected'].includes(reason)?reason:'unknown';fail('browser-'+r);return;}if(!mediaReady){mediaReady=true;report('media-ready');announce();}}};
+ function end(){if(!utterance)return false;const id=utterance;if(!flush())return false;utterance=null;first=true;return command('agent.speak_end',{event_id:id});}
+ function discard(){clearTimeout(tailTimer);tailTimer=null;utterance=null;pcm=Buffer.alloc(0);first=true;desiredListening=false;utteranceOwners.clear();}
+ function interrupt(){discard();audioSent=false;return command('agent.interrupt');}
+ function interruptConfirmed(){
+  if(clearWait)return clearWait.promise;discard();voiceToken=null;
+  if(!audioSent)return Promise.resolve(true);
+  const id=randomUUID();let resolve;const promise=new Promise(r=>resolve=r);
+  const timer=setTimeout(()=>{console.warn('[LiveAvatar] vaciado sin confirmación');settleClear(false);},3500);timer.unref?.();
+  clearWait={id,promise,resolve,timer};
+  if(!command('agent.interrupt',{event_id:id}))settleClear(false);
+  return promise;
+ }
+ return {start,close,command,push,end,interrupt,interruptConfirmed,setVoiceToken,setListening,get ready(){return !closing&&controlReady&&mediaReady;},get closed(){return closing;},media(ok,reason){if(!ok){const r=['sdk','room','video','audio','timeout','disconnected'].includes(reason)?reason:'unknown';fail('browser-'+r);return;}if(!mediaReady){mediaReady=true;report('media-ready');announce();}}};
 }
 module.exports={avatarConfigured,createAvatar};

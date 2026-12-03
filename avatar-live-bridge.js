@@ -28,7 +28,8 @@ class EcoLiveBridge{
     if(m.type==='avatar_ready'){this.ready=true;this.emit('prepared',{ms:performance.now()-start});resolve();return;}
     if(m.type==='avatar_error'){throw Error('LiveAvatar: '+m.reason);}
     if(m.type==='voice_error'){if(!m.voiceToken||m.voiceToken===this.voiceToken)this.emit('voiceError',{reason:m.reason});return;}
-    if(m.type==='bridge_backpressure'){throw Error('El puente de audio perdió continuidad');}
+    if(m.type==='bridge_backpressure'){this.emit('voiceError',{reason:'El puente de audio perdió continuidad. La intervención se detendrá.'});return;}
+    if(['avatar_speak_start','avatar_speak_end','avatar_interrupted','audio_first_pcm','audio_stats','bridge_backpressure'].includes(m.type)&&(!this.voiceToken||(m.voiceToken&&m.voiceToken!==this.voiceToken)))return;
     if(m.type==='avatar_speak_start'){this.speaking=true;this.playingId=m.utterance;this.emit('speakStart',m);}
     if(m.type==='avatar_speak_end'){if(this.playingId&&m.utterance&&m.utterance!==this.playingId)return;this.speaking=false;this.audioPending=false;this.emit('speakEnd',m);}
     if(m.type==='avatar_interrupted'){this.emit('interrupted',m);}
@@ -56,7 +57,7 @@ class EcoLiveBridge{
   if(!this.media.getVideoTracks().length||!this.media.getAudioTracks().length)throw Error('LiveKit no entregó ambas pistas');
   this.send('media_ready',{ok:true});
  }
- attach(video){if(this.closed)throw Error('Sesión cerrada');let media=this.media;const track=this.media.getAudioTracks()[0];if(track&&this.ctx?.state==='running'){if(this.gainTrack!==track){for(const n of this.gainNodes||[])try{n.disconnect();}catch{};const source=this.ctx.createMediaStreamSource(new MediaStream([track])),gain=this.ctx.createGain(),compressor=this.ctx.createDynamicsCompressor(),dest=this.ctx.createMediaStreamDestination();gain.gain.value=1.8;compressor.threshold.value=-5;compressor.knee.value=3;compressor.ratio.value=16;compressor.attack.value=.003;compressor.release.value=.12;source.connect(gain);gain.connect(compressor);compressor.connect(dest);this.gainNodes=[source,gain,compressor];this.gainTrack=track;this.gainStream=dest.stream;}media=new MediaStream([...this.media.getVideoTracks(),...this.gainStream.getAudioTracks()]);}video.srcObject=media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
+ attach(video){if(this.closed)throw Error('Sesión cerrada');this.outputVideo=video;let media=this.media;const track=this.media.getAudioTracks()[0];if(track&&this.ctx?.state==='running'){if(this.gainTrack!==track){for(const n of this.gainNodes||[])try{n.disconnect();}catch{};const source=this.ctx.createMediaStreamSource(new MediaStream([track])),gain=this.ctx.createGain(),compressor=this.ctx.createDynamicsCompressor(),dest=this.ctx.createMediaStreamDestination();gain.gain.value=1.8;compressor.threshold.value=-5;compressor.knee.value=3;compressor.ratio.value=16;compressor.attack.value=.003;compressor.release.value=.12;source.connect(gain);gain.connect(compressor);compressor.connect(dest);this.gainNodes=[source,gain,compressor];this.gainTrack=track;this.gainStream=dest.stream;}media=new MediaStream([...this.media.getVideoTracks(),...this.gainStream.getAudioTracks()]);}video.srcObject=media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
  // GPT-Live needs a running input timeline, even for an opening without a caller.
  makeSilentInput(){
   const dest=this.ctx.createMediaStreamDestination(),source=this.ctx.createConstantSource();
@@ -74,7 +75,7 @@ class EcoLiveBridge{
   const pc=this.pc=new RTCPeerConnection();const ch=this.ch=pc.createDataChannel('oai-events');let started=false;
   ch.onmessage=ev=>{if(!valid())return;try{const m=JSON.parse(ev.data);if(m.type==='session.started'){started=true;this.emit('voiceReady',{});}else if(m.type==='session.input_transcript.delta'){
    const first=performance.now()-this.lastUser>900;this.lastUser=performance.now();
-   if(this.audioRoute==='browser'&&first&&(this.speaking||this.audioPending)){this.send('interrupt');this.suppressed=true;this.speaking=false;this.audioPending=false;this.emit('interruptRequested',{});}
+   // GPT-Live owns turn-taking. A transcript fragment alone is not proof of interruption.
    this.emit('transcript',{role:'user',delta:m.delta,start:m.start_ms,end:m.end_ms});
   }else if(m.type==='session.output_transcript.delta'){this.suppressed=false;this.emit('transcript',{role:'assistant',delta:m.delta,start:m.start_ms,end:m.end_ms});}
   else if(m.type==='session.closed')this.emit('voiceError',{reason:'OpenAI cerró la intervención'});
@@ -99,24 +100,25 @@ class EcoLiveBridge{
   const source=this.source=this.ctx.createMediaStreamSource(new MediaStream([track]));
   const node=this.pcm=new AudioWorkletNode(this.ctx,'eco-pcm',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
   const zero=this.zero=this.ctx.createGain();zero.gain.value=0;source.connect(node);node.connect(zero);zero.connect(this.ctx.destination);
-  let lastAudio=0,inUtterance=false;
-  node.port.onmessage=e=>{if(this.closed)return;const m=e.data;const n=performance.now();
+  let lastAudio=0,inUtterance=false;const epoch=this.voiceEpoch;
+  node.port.onmessage=e=>{if(this.closed||this.voiceEpoch!==epoch||!this.voiceToken)return;const m=e.data;const n=performance.now();
    if(this.suppressed){inUtterance=false;return;}
    if(m.level>.002){if(!inUtterance){inUtterance=true;this.audioPending=true;this.emit('firstPCM',{});}lastAudio=n;}
-   if(inUtterance&&n-lastAudio<1250){if(!this.send('pcm',{audio:encode(new Uint8Array(m.pcm))}))this.fail(Error('Conexión de audio saturada'));}
+   if(inUtterance&&n-lastAudio<3000){if(!this.send('pcm',{audio:encode(new Uint8Array(m.pcm))}))this.fail(Error('Conexión de audio saturada'));}
    else if(inUtterance){inUtterance=false;this.send('end');}
   };
  }
  mute(muted){for(const t of this.mic?.getAudioTracks()||[])t.enabled=!muted;this.send('listening',{on:!muted});}
+ silenceOutput(){if(this.outputVideo)this.outputVideo.muted=true;}
  async stopVoice(){
-  const token=this.voiceToken;this.voiceEpoch++;this.voiceAbort?.abort();this.mute(true);this.voiceToken=null;
+  this.silenceOutput();const token=this.voiceToken;this.voiceEpoch++;this.voiceAbort?.abort();this.mute(true);this.voiceToken=null;
   const ch=this.ch,pc=this.pc;this.ch=null;this.pc=null;this.releaseSilentInput();
   try{if(ch?.readyState==='open')ch.send(JSON.stringify({type:'session.close'}));}catch{}
   try{pc?.close();}catch{}
   if(this.pcm)this.pcm.port.onmessage=null;
   for(const n of [this.source,this.pcm,this.zero])try{n?.disconnect();}catch{}
-  this.source=this.pcm=this.zero=null;this.audioRoute='pending';this.speaking=false;this.audioPending=false;this.suppressed=false;
-  if(this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token},AbortSignal.timeout(10000));
+  this.source=this.pcm=this.zero=null;this.audioRoute='pending';this.speaking=false;this.playingId=null;this.audioPending=false;this.suppressed=false;
+  if(this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token},AbortSignal.timeout(14000));
  }
  async stop(){
   if(this.closed)return;this.closed=true;this.abort.abort();try{await this.stopVoice();}catch{}
