@@ -22,3 +22,6 @@ test('PCM directo conserva voz, pausas y descarta duplicados',()=>{let pushed=[]
 
 const {stopVoice}=require('./server.cjs');
 test('Stop de voz conserva avatar y conexión de evento',async()=>{let interrupted=0,closed=0,side=0;const item={voiceToken:'token-123',id:null,starting:true,avatar:{interrupt:()=>interrupted++,command:()=>{},close:()=>closed++},sideband:{close:()=>side++},directAudio:{stop:()=>{}}};assert.equal(await stopVoice(item,'otro'),false);assert.equal(await stopVoice(item,'token-123'),true);assert.equal(item.voiceToken,null);assert.equal(item.starting,false);assert.equal(interrupted,1);assert.equal(closed,0);assert.equal(side,1);assert.equal(await stopVoice(item,'token-123'),false);});
+
+test('Cancelación anticipada no deja reiniciar el mismo token',async()=>{const item={voiceToken:null};assert.equal(await stopVoice(item,'token-pendiente'),false);assert.equal(item.cancelledTokens.has('token-pendiente'),true);});
+test('ruta de cierre de voz inexistente es idempotente',async()=>{const r=await fetch(url+'/api/live/voice-stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:'invalid',voiceToken:'token-123'})});assert.equal(r.status,200);assert.equal((await r.json()).closed,false);});

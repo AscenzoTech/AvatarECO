@@ -23,7 +23,9 @@ function cors(req,res){const o=req.headers.origin;if(o&&!allowedOrigins.has(o))r
 async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>512000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
 async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
 async function stopVoice(item,token){
- if(!item||!item.voiceToken||(token&&item.voiceToken!==token))return false;
+ if(!item)return false;
+ if(token){item.cancelledTokens??=new Set();item.cancelledTokens.add(token);if(item.cancelledTokens.size>128)item.cancelledTokens.delete(item.cancelledTokens.values().next().value);}
+ if(!item.voiceToken||(token&&item.voiceToken!==token))return false;
  const id=item.id,side=item.sideband;item.voiceToken=null;item.id=null;item.starting=false;item.audioRoute=null;
  clearTimeout(item.voiceTimer);item.voiceTimer=null;item.directAudio?.stop();item.directAudio=null;item.sideband=null;
  try{side?.close();}catch{}try{item.avatar?.interrupt();item.avatar?.command('agent.stop_listening');}catch{}
@@ -39,9 +41,9 @@ async function attachDirect(item,handle,token){
   const done=ok=>{if(settled)return;settled=true;clearTimeout(timeout);resolve(ok);};
   const timeout=setTimeout(()=>{if(!ready){route.terminate();done(false);}},5000);
   route.on('open',()=>{if(settled||active.get(handle)!==item||item.voiceToken!==token){route.close();done(false);return;}ready=true;item.audioRoute='direct';item.directAudio=createDirectAudio({avatar:item.avatar,emit});console.info('[Audio] direct sideband connected');done(true);});
-  route.on('message',raw=>{if(!ready||active.get(handle)!==item||item.voiceToken!==token)return;try{const e=JSON.parse(raw.toString());if(e.type==='session.output_audio.delta')item.directAudio?.receive(e);else if(e.type==='session.closed'){emit('voice_error',{reason:'OpenAI terminó la intervención'});void stopVoice(item,token);}}catch(e){console.warn('[Audio] sideband event failed',e.message);}});
+  route.on('message',raw=>{if(!ready||active.get(handle)!==item||item.voiceToken!==token)return;try{const e=JSON.parse(raw.toString());if(e.type==='session.output_audio.delta')item.directAudio?.receive(e);else if(e.type==='session.closed'){emit('voice_error',{voiceToken:token,reason:'OpenAI terminó la intervención'});void stopVoice(item,token);}}catch(e){console.warn('[Audio] sideband event failed',e.message);}});
   route.on('error',()=>{if(!ready){done(false);route.terminate();}});
-  route.on('close',()=>{if(!ready){done(false);return;}if(active.get(handle)===item&&item.voiceToken===token){emit('voice_error',{reason:'Conexión directa de audio cerrada; vuelve a pulsar Play'});void stopVoice(item,token);}});
+  route.on('close',()=>{if(!ready){done(false);return;}if(active.get(handle)===item&&item.voiceToken===token){emit('voice_error',{voiceToken:token,reason:'Conexión directa de audio cerrada; vuelve a pulsar Play'});void stopVoice(item,token);}});
  });
 }
 async function handler(req,res){
@@ -67,6 +69,7 @@ async function handler(req,res){
   const instructions=typeof body.instructions==='string'?body.instructions:'';
   if(instructions.length>90000)return send(res,413,{error:'El prompt completo supera los 90 000 caracteres; reduce el contexto antes de iniciar. No se recortó silenciosamente.'});
   const token=typeof body.voiceToken==='string'&&/^[a-zA-Z0-9-]{8,80}$/.test(body.voiceToken)?body.voiceToken:randomBytes(16).toString('hex');
+  if(item.cancelledTokens?.has(token))return send(res,409,{error:'Intervención cancelada por producción'});
   const opening=typeof body.opening==='string'?body.opening:'';if(opening.length>20000)return send(res,413,{error:'El guion supera 20 000 caracteres; no se recortó.'});
   const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
   if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:body.scripted===true?'Pronuncia AHORA una sola vez el siguiente guion exactamente como está escrito, sin agregar, resumir, preguntar, saludar de nuevo ni improvisar. Luego guarda silencio hasta que producción cierre la intervención. GUION:\n'+opening:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
@@ -78,7 +81,7 @@ async function handler(req,res){
   const data=await upstream.json(),id=data?.session?.id,answer=data?.transport?.sdp;
   if(typeof id!=='string'||typeof answer!=='string'){if(item.voiceToken===token){item.starting=false;item.voiceToken=null;}if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
   if(active.get(handle)!==item||item.voiceToken!==token){await hangup(id);return send(res,409,{error:'La preparación fue cancelada'});}
-  item.id=id;item.starting=false;clearTimeout(item.voiceTimer);item.voiceTimer=MAX_SECONDS?setTimeout(()=>void stopVoice(item,token),MAX_SECONDS*1000):null;item.voiceTimer?.unref?.();
+  item.id=id;item.starting=false;clearTimeout(item.voiceTimer);item.voiceTimer=MAX_SECONDS?setTimeout(()=>{if(item.voiceToken===token){if(item.ws?.readyState===WebSocket.OPEN)item.ws.send(JSON.stringify({type:'voice_error',voiceToken:token,reason:'Tiempo máximo de intervención alcanzado'}));void stopVoice(item,token);}},MAX_SECONDS*1000):null;item.voiceTimer?.unref?.();
   const direct=process.env.AVATAR_AUDIO_ROUTE!=='browser'&&await attachDirect(item,handle,token);if(active.get(handle)!==item||item.voiceToken!==token)return send(res,409,{error:'La sesión se cerró durante la preparación'});if(!direct){item.audioRoute='browser';console.info('[Audio] browser fallback');}return send(res,201,{handle,sdp:answer,model:MODEL,audioRoute:item.audioRoute,voiceToken:token,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
   }catch(e){if(item.voiceToken===token)await stopVoice(item,token);throw e;}
  }catch(e){console.error('AvatarECO API',e.message);if(!res.headersSent)send(res,e.status||502,{error:e.status?e.message:'Fallo de comunicación con el proveedor'});}

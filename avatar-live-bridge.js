@@ -27,7 +27,7 @@ class EcoLiveBridge{
     if(m.type==='avatar_media'){await this.connectRoom(m);return;}
     if(m.type==='avatar_ready'){this.ready=true;this.emit('prepared',{ms:performance.now()-start});resolve();return;}
     if(m.type==='avatar_error'){throw Error('LiveAvatar: '+m.reason);}
-    if(m.type==='voice_error'){this.emit('voiceError',{reason:m.reason});return;}
+    if(m.type==='voice_error'){if(!m.voiceToken||m.voiceToken===this.voiceToken)this.emit('voiceError',{reason:m.reason});return;}
     if(m.type==='bridge_backpressure'){throw Error('El puente de audio perdió continuidad');}
     if(m.type==='avatar_speak_start'){this.speaking=true;this.playingId=m.utterance;this.emit('speakStart',m);}
     if(m.type==='avatar_speak_end'){if(this.playingId&&m.utterance&&m.utterance!==this.playingId)return;this.speaking=false;this.audioPending=false;this.emit('speakEnd',m);}
@@ -77,7 +77,7 @@ class EcoLiveBridge{
   pc.onconnectionstatechange=()=>{if(valid()&&['failed','closed'].includes(pc.connectionState))this.emit('voiceError',{reason:'WebRTC GPT-Live desconectado'});};
   pc.ontrack=e=>{if(valid()&&e.track.kind==='audio'&&this.audioRoute==='browser')this.capture(e.track);};
   // Play confirma la conexión antes de habilitar la captura; beginOpening habilita después.
-  for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}
+  if(scripted){pc.addTransceiver('audio',{direction:'sendrecv'});}else{for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}}
   const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
   if(pc.iceGatheringState!=='complete')await deadline(new Promise(resolve=>{const f=()=>{if(pc.iceGatheringState==='complete'){pc.removeEventListener('icegatheringstatechange',f);resolve();}};pc.addEventListener('icegatheringstatechange',f);}),10000,'No se completó la conexión de red (ICE)');
   if(!valid())throw Error('Intervención cancelada');
@@ -109,10 +109,10 @@ class EcoLiveBridge{
   if(this.pcm)this.pcm.port.onmessage=null;
   for(const n of [this.source,this.pcm,this.zero])try{n?.disconnect();}catch{}
   this.source=this.pcm=this.zero=null;this.audioRoute='pending';this.speaking=false;this.audioPending=false;this.suppressed=false;
-  if(this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token}).catch(()=>{});
+  if(this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token},AbortSignal.timeout(10000));
  }
  async stop(){
-  if(this.closed)return;this.closed=true;this.abort.abort();await this.stopVoice();
+  if(this.closed)return;this.closed=true;this.abort.abort();try{await this.stopVoice();}catch{}
   for(const n of this.gainNodes||[])try{n?.disconnect();}catch{}
   for(const t of this.gainStream?.getTracks()||[])t.stop();
   try{this.ws?.close();}catch{}
