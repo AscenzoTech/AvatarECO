@@ -13,16 +13,16 @@ const ORIGIN='https://ascenzotech.github.io';
 const allowedOrigins=new Set([ORIGIN,process.env.RENDER_EXTERNAL_URL,process.env.PUBLIC_BASE_URL].filter(Boolean).map(x=>new URL(x).origin));
 const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js']]);
 const ROOT=path.resolve(__dirname,'..');
-const MAX_SECONDS=Math.max(0,Number(process.env.MAX_SESSION_SECONDS)||0);
-const MAX_SESSIONS=Math.max(0,Number(process.env.MAX_ACTIVE_SESSIONS)||0);
+const MAX_SECONDS=Math.min(86400,Math.max(0,Number(process.env.MAX_SESSION_SECONDS)||0));
+const MAX_SESSIONS=Math.min(100,Math.max(0,Number(process.env.MAX_ACTIVE_SESSIONS)||0));
 const active=new Map();
 const now=()=>Date.now();
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
 function cors(req,res){const o=req.headers.origin;if(o&&!allowedOrigins.has(o))return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
-async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>130000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
+async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>160000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
 async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
 async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
-function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'experimental-pcm-browser'};}
+function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'webrtc-pcm-browser'};}
 async function handler(req,res){
  const pathname=new URL(req.url,'http://localhost').pathname;
  if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
@@ -32,7 +32,7 @@ async function handler(req,res){
  if(req.method!=='POST'||!['/api/live/prepare','/api/live/start','/api/live/stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
  if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'Se requiere JSON'});
  try{
-  const body=await json(req);
+  const body=await json(req);if(!body||typeof body!=='object')return send(res,400,{error:'Solicitud JSON inválida'});
   if(pathname==='/api/live/stop'){return send(res,200,{closed:await stop(String(body.handle||''))});}
   if(!process.env.OPENAI_API_KEY||!avatarConfigured(process.env))return send(res,503,{error:'Configura OPENAI_API_KEY, LIVEAVATAR_API_KEY y AVATAR_ECO_ID en Render'});
   if(pathname==='/api/live/prepare'){
