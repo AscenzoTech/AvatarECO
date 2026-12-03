@@ -30,7 +30,7 @@ test('ruta de cierre de voz inexistente es idempotente',async()=>{const r=await 
 test('consola carga el primer guion y conserva presencia entre locución y escucha',async()=>{
  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
  const root=path.join(__dirname,'..'),h=fs.readFileSync(path.join(root,'index.html'),'utf8'),a=fs.readFileSync(path.join(root,'avatar-live.js'),'utf8'),b=fs.readFileSync(path.join(root,'avatar-live-bridge.js'),'utf8');
- const ids=new Set([...h.matchAll(/\\bid="([^"]+)"/g)].map(x=>x[1]));
+ const ids=new Set([...h.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]));
  const make=()=>({hidden:false,dataset:{},style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},children:[],options:[],value:'',textContent:'',offsetWidth:200,scrollHeight:100,clientHeight:100,readyState:0,paused:true,duration:0,currentTime:0,setAttribute(){},getAttribute(){return null},hasAttribute(){return false},removeAttribute(){},addEventListener(){},append(...x){this.children.push(...x)},appendChild(x){this.children.push(x);return x},replaceChildren(...x){this.children=x},querySelector(){return make()},querySelectorAll(){return []},remove(){},pause(){this.paused=true},load(){},async play(){this.paused=false},add(x){this.options.push(x)},getBoundingClientRect(){return {top:0,bottom:0}},focus(){}});
  const nodes=Object.fromEntries([...ids].map(id=>[id,make()]));nodes.overview.hidden=true;
  const document={getElementById:id=>nodes[id]||null,body:make(),createElement:make,createTextNode:x=>x,querySelectorAll:()=>[],addEventListener(){}},window={addEventListener(){},scrollTo(){}};
