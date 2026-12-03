@@ -25,14 +25,16 @@ async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r
 async function stopVoice(item,token,closingEvent=false){
  if(!item)return false;
  if(token){item.cancelledTokens??=new Set();item.cancelledTokens.add(token);if(item.cancelledTokens.size>128)item.cancelledTokens.delete(item.cancelledTokens.values().next().value);}
+ if(item.voiceCloseTask&&(!token||token===item.closingVoiceToken))return item.voiceCloseTask;
  if(!item.voiceToken||(token&&item.voiceToken!==token))return false;
- const id=item.id,side=item.sideband;item.voiceToken=null;item.id=null;item.starting=false;item.audioRoute=null;
+ const id=item.id,side=item.sideband;item.closingVoiceToken=item.voiceToken;item.voiceToken=null;item.id=null;item.starting=false;item.audioRoute=null;
  clearTimeout(item.voiceTimer);item.voiceTimer=null;item.directAudio?.stop();item.directAudio=null;item.sideband=null;
  try{side?.close();}catch{}
  item.voiceClosing=true;
- try{let cleared=true;const closeModel=hangup(id);if(!closingEvent){if(item.avatar?.interruptConfirmed)cleared=await item.avatar.interruptConfirmed();else item.avatar?.interrupt();if(cleared)item.avatar?.command('agent.stop_listening');}await closeModel;if(!cleared)throw Object.assign(Error('LiveAvatar no confirmó el vaciado de audio'),{status:502});return true;}finally{item.voiceClosing=false;}
+ const task=(async()=>{let cleared=true;const closeModel=hangup(id);if(!closingEvent){if(item.avatar?.interruptConfirmed)cleared=await item.avatar.interruptConfirmed();else item.avatar?.interrupt();if(cleared)item.avatar?.command('agent.stop_listening');}await closeModel;if(!cleared)throw Object.assign(Error('LiveAvatar no confirmó el vaciado de audio'),{status:502});return true;})();
+ item.voiceCloseTask=task;try{return await task;}finally{if(item.voiceCloseTask===task){item.voiceClosing=false;item.voiceCloseTask=null;item.closingVoiceToken=null;}}
 }
-async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);const task=stopVoice(item,null,true);try{item.avatar?.close();item.ws?.close(1000,'Evento finalizado');}catch{}await task;return true;}
+async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);const task=stopVoice(item,null,true);try{item.avatar?.close();item.ws?.close(1000,'Evento finalizado');}catch{}await task.catch(e=>console.warn('[Audio] cierre del evento:',e.message));return true;}
 function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'webrtc-sideband-pcm-direct',browserFallback:true};}
 async function attachDirect(item,handle,token){
  const route=new WebSocket('wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(item.id)+'/attach',{headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},handshakeTimeout:4500,perMessageDeflate:false,maxPayload:2*1024*1024});
