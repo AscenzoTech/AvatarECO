@@ -7,7 +7,7 @@ const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
 const {createDirectAudio}=require('./direct-audio.cjs');
-const VERSION='0.3.2-gpt-live-lite';
+const VERSION='0.3.3-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -73,7 +73,7 @@ async function handler(req,res){
   if(item.cancelledTokens?.has(token))return send(res,409,{error:'Intervención cancelada por producción'});
   const opening=typeof body.opening==='string'?body.opening:'';if(opening.length>20000)return send(res,413,{error:'El guion supera 20 000 caracteres; no se recortó.'});
   const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
-  if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:body.scripted===true?'Pronuncia AHORA una sola vez el siguiente guion exactamente como está escrito, sin agregar, resumir, preguntar, saludar de nuevo ni improvisar. Luego guarda silencio hasta que producción cierre la intervención. GUION:\n'+opening:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
+  if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:body.scripted===true?'Pronuncia AHORA una sola vez el siguiente guion exactamente como está escrito, como una maestra de ceremonias profesional ante un auditorio: alegría audible, entusiasmo positivo, energía, ritmo dinámico, énfasis natural y calidez. No grites ni agregues, resumas, preguntes, saludes de nuevo o improvises palabras. Sigue la dirección vocal del bloque. Luego guarda silencio hasta que producción cierre la intervención. GUION:\n'+opening:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
   item.starting=true;item.voiceToken=token;item.loggedTranscript=false;console.info('[OpenAI] inicio '+(body.scripted?'locución':'diálogo')+' · caracteres de apertura '+opening.length);
   const start=now();
   try{

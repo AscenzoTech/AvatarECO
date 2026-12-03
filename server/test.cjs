@@ -40,7 +40,7 @@ test('consola carga el primer guion y conserva presencia entre locución y escuc
  let confirmations=0;const sandbox={document,window,location,URL,localStorage:{getItem:()=>null,setItem(){}},navigator:{},fetch:async()=>({ok:true,json:async()=>({configured:{openai:true,liveavatar:true},model:'gpt-live-1.1',version:'0.3.1'})}),Option:function(t,v){this.value=v},AbortController,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},performance:{now:()=>0},confirm:()=>{confirmations++;return true;},make};
  vm.createContext(sandbox);const inline=h.match(/<script>([\s\S]*?)<\/script>/)[1];vm.runInContext(inline+'\n'+b+'\n'+a+'\nopenProjection=()=>{popup={closed:false,addEventListener(){},focus(){}};projectionVideo=make();projectionStandby=make();};',sandbox);
  window.EcoLiveBridge=Fake;
- assert.equal(nodes.videoFields.hidden,false);assert.match(nodes.script.value,/Muy buenos días/);
+ assert.equal(nodes.videoFields.hidden,false);assert.match(nodes.script.value,/Muy buenos días/);assert.match(nodes.ecoSpeechPrompt.value,/sonrisa audible/);assert.match(nodes.ecoSpeechPrompt.value,/Bienvenida luminosa/);
  await nodes.ecoEventPower.onclick();assert.equal(counters.prepare,1);assert.equal(counters.voice,0);
  await nodes.micToggle.onclick();assert.equal(counters.voice,1);
  nodes.ecoTalkStop.onclick();for(let i=0;i<15;i++)await Promise.resolve();

@@ -61,3 +61,6 @@ Renderizado completo del primer bloque antes de verificar el servidor; mensajes 
 
 ## v3.0.2 — locución sin micrófono físico
 GPT-Live requiere entrada activa aun durante una apertura. Para locución, Web Audio genera una pista de silencio local, que se libera al terminar la voz. Estado de inicio depende del evento de reproducción de LiveAvatar; Stop antes de dicho evento no confirma ni avanza el guion. Tiempo de seguridad de 25s tras conexión de voz; se mantiene la presencia, se deja pendiente el bloque. Diagnósticos sin contenido ni claves. La voz real todavía debe verificarse en ensayo. Reversión: 710d014b5cd0dd97f80b78d64885fef87699cd1d.
+
+## v3.0.3 — identidad escénica de la conductora
+Se aplica una identidad permanente de maestra de ceremonias profesional, alegre, optimista y expresiva a locuciones, diálogos, improvisaciones y café, incluso con contexto antiguo guardado localmente. Dirección vocal específica por bloque. Guiones originales, modelo, voz, transporte de audio y controles sin cambios. Verificar expresividad auditiva en ensayo real. Reversión: e255fff6e4aa14d265383d3c50c651d96784a4ee.
