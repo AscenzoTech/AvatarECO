@@ -1,6 +1,8 @@
 'use strict';
 // AvatarECO: motor independiente de ensayo. Ninguna clave privada se envía al navegador.
 const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
@@ -8,12 +10,15 @@ const VERSION='0.2.0-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
-const MAX_SECONDS=Math.min(1800,Math.max(60,Number(process.env.MAX_SESSION_SECONDS)||300));
-const MAX_SESSIONS=Math.min(10,Math.max(1,Number(process.env.MAX_ACTIVE_SESSIONS)||2));
+const allowedOrigins=new Set([ORIGIN,process.env.RENDER_EXTERNAL_URL,process.env.PUBLIC_BASE_URL].filter(Boolean).map(x=>new URL(x).origin));
+const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js']]);
+const ROOT=path.resolve(__dirname,'..');
+const MAX_SECONDS=Math.max(0,Number(process.env.MAX_SESSION_SECONDS)||0);
+const MAX_SESSIONS=Math.max(0,Number(process.env.MAX_ACTIVE_SESSIONS)||0);
 const active=new Map();
 const now=()=>Date.now();
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
-function cors(req,res){const o=req.headers.origin;if(o&&o!==ORIGIN)return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
+function cors(req,res){const o=req.headers.origin;if(o&&!allowedOrigins.has(o))return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
 async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>130000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
 async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
 async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
@@ -23,6 +28,7 @@ async function handler(req,res){
  if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
  if(req.method==='OPTIONS')return send(res,204,{});
  if(req.method==='GET'&&pathname==='/health')return send(res,200,health());
+ if(req.method==='GET'&&staticFiles.has(pathname)){try{const name=staticFiles.get(pathname);const data=await fs.promises.readFile(path.join(ROOT,name));res.writeHead(200,{'Content-Type':name.endsWith('.html')?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return;}catch{return send(res,404,{error:'Archivo de consola no disponible; usa la raíz del repositorio en Render'});}}
  if(req.method!=='POST'||!['/api/live/prepare','/api/live/start','/api/live/stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
  if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'Se requiere JSON'});
  try{
@@ -30,8 +36,8 @@ async function handler(req,res){
   if(pathname==='/api/live/stop'){return send(res,200,{closed:await stop(String(body.handle||''))});}
   if(!process.env.OPENAI_API_KEY||!avatarConfigured(process.env))return send(res,503,{error:'Configura OPENAI_API_KEY, LIVEAVATAR_API_KEY y AVATAR_ECO_ID en Render'});
   if(pathname==='/api/live/prepare'){
-   if(active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
-   const handle=randomBytes(24).toString('hex');const timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);timer.unref?.();active.set(handle,{id:null,timer,avatar:null,ws:null,created:now(),starting:false});return send(res,201,{handle,maxSessionSeconds:MAX_SECONDS});
+   if(MAX_SESSIONS&&active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
+   const handle=randomBytes(24).toString('hex');const timer=setTimeout(()=>void stop(handle),120000);timer.unref?.();active.set(handle,{id:null,timer,avatar:null,ws:null,created:now(),starting:false});return send(res,201,{handle,maxSessionSeconds:MAX_SECONDS});
   }
   const handle=String(body.handle||''),item=active.get(handle);
   if(!item||!item.avatar?.ready||item.starting||item.id)return send(res,409,{error:'Primero prepara el avatar; una sesión por diálogo'});
@@ -47,7 +53,7 @@ async function handler(req,res){
   const data=await upstream.json(),id=data?.session?.id,answer=data?.transport?.sdp;
   if(typeof id!=='string'||typeof answer!=='string'){item.starting=false;if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
   if(active.get(handle)!==item){await hangup(id);return send(res,409,{error:'La preparación fue cancelada'});}
-  item.id=id;item.starting=false;clearTimeout(item.timer);item.timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);item.timer.unref?.();
+  item.id=id;item.starting=false;clearTimeout(item.timer);item.timer=MAX_SECONDS?setTimeout(()=>void stop(handle),MAX_SECONDS*1000):null;item.timer?.unref?.();
   return send(res,201,{handle,sdp:answer,model:MODEL,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
  }catch(e){console.error('AvatarECO API',e.message);if(!res.headersSent)send(res,e.status||502,{error:e.status?e.message:'Fallo de comunicación con el proveedor'});}
 }
@@ -57,11 +63,12 @@ const wss=new WebSocketServer({noServer:true,maxPayload:1024*1024,perMessageDefl
 server.on('upgrade',(req,socket,head)=>{
  let url;try{url=new URL(req.url,'http://localhost');}catch{socket.destroy();return;}
  const handle=url.searchParams.get('handle'),item=active.get(handle);
- if(req.headers.origin!==ORIGIN||url.pathname!=='/api/avatar/ws'||!item||item.ws){socket.destroy();return;}
+ if(!allowedOrigins.has(req.headers.origin)||url.pathname!=='/api/avatar/ws'||!item||item.ws){socket.destroy();return;}
  wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req,handle));
 });
 wss.on('connection',(ws,req,handle)=>{
- const item=active.get(handle);if(!item){ws.close();return;}item.ws=ws;
+ const item=active.get(handle);if(!item){ws.close();return;}item.ws=ws;clearTimeout(item.timer);item.timer=null;
+ let responsive=true;const pulse=setInterval(()=>{if(!responsive){ws.terminate();return;}responsive=false;try{ws.ping();}catch{ws.terminate();}},30000);pulse.unref?.();ws.on('pong',()=>{responsive=true;});
  const emit=(type,data={})=>{if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify({type,...data}));};
  const avatar=createAvatar({env:process.env,WS:WebSocket,send:(type,data)=>emit(type,data),onReady:()=>emit('avatar_ready'),onEnd:(info)=>emit('avatar_speak_end',info||{}),onFailure:(reason)=>{emit('avatar_error',{reason});void stop(handle);},maxSeconds:MAX_SECONDS});
  item.avatar=avatar;
@@ -74,7 +81,7 @@ wss.on('connection',(ws,req,handle)=>{
   else if(message.type==='interrupt')avatar.interrupt();
   else if(message.type==='listening')avatar.command(message.on?'agent.start_listening':'agent.stop_listening');
  });
- ws.on('close',()=>{if(active.get(handle)===item)void stop(handle);});
+ ws.on('close',()=>{clearInterval(pulse);if(active.get(handle)===item)void stop(handle);});
  ws.on('error',()=>{if(active.get(handle)===item)void stop(handle);});
  void avatar.start();
 });
