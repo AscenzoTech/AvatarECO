@@ -1,0 +1,77 @@
+'use strict';
+// AvatarECO: motor independiente de ensayo. Ninguna clave privada se envía al navegador.
+const http=require('node:http');
+const {randomBytes}=require('node:crypto');
+const {WebSocketServer,WebSocket}=require('ws');
+const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
+const VERSION='0.1.0-gpt-live-lite';
+const OPENAI='https://api.openai.com/v1/live/sessions';
+const MODEL='gpt-live-1.1';
+const ORIGIN='https://ascenzotech.github.io';
+const MAX_SECONDS=Math.min(1800,Math.max(60,Number(process.env.MAX_SESSION_SECONDS)||300));
+const MAX_SESSIONS=Math.min(10,Math.max(1,Number(process.env.MAX_ACTIVE_SESSIONS)||2));
+const active=new Map();
+const now=()=>Date.now();
+function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
+function cors(req,res){const o=req.headers.origin;if(o&&o!==ORIGIN)return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
+async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>130000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
+async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
+async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
+function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'experimental-pcm-browser'};}
+async function handler(req,res){
+ const pathname=new URL(req.url,'http://localhost').pathname;
+ if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
+ if(req.method==='OPTIONS')return send(res,204,{});
+ if(req.method==='GET'&&pathname==='/health')return send(res,200,health());
+ if(req.method!=='POST'||!['/api/live/start','/api/live/stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
+ if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'Se requiere JSON'});
+ try{
+  const body=await json(req);
+  if(pathname==='/api/live/stop'){return send(res,200,{closed:await stop(String(body.handle||''))});}
+  if(!process.env.OPENAI_API_KEY||!avatarConfigured(process.env))return send(res,503,{error:'Configura OPENAI_API_KEY, LIVEAVATAR_API_KEY y AVATAR_ECO_ID en Render'});
+  if(active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
+  if(typeof body.sdp!=='string'||!body.sdp.startsWith('v=0')||!body.sdp.includes('m=audio')||body.sdp.length>120000)return send(res,400,{error:'SDP WebRTC no válido'});
+  const instructions=typeof body.instructions==='string'?body.instructions.slice(0,12000):'';
+  const session={model:MODEL,instructions:instructions||'Habla en español de México, con cercanía, naturalidad y brevedad. No conviertas una charla informal en una entrevista.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}}};
+  const start=now();
+  const upstream=await fetch(OPENAI,{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session,transport:{type:'webrtc',sdp:body.sdp}}),signal:AbortSignal.timeout(25000)});
+  if(!upstream.ok){console.warn('GPT-Live start HTTP',upstream.status);return send(res,502,{error:'OpenAI rechazó la negociación WebRTC',upstreamStatus:upstream.status});}
+  const data=await upstream.json(),id=data?.session?.id,answer=data?.transport?.sdp;
+  if(typeof id!=='string'||typeof answer!=='string'){if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
+  const handle=randomBytes(24).toString('hex'),timer=setTimeout(()=>void stop(handle),MAX_SECONDS*1000);
+  timer.unref?.();active.set(handle,{id,timer,avatar:null,ws:null,created:start});
+  return send(res,201,{handle,sdp:answer,model:MODEL,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
+ }catch(e){console.error('AvatarECO API',e.message);if(!res.headersSent)send(res,e.status||502,{error:e.status?e.message:'Fallo de comunicación con el proveedor'});}
+}
+const server=http.createServer((req,res)=>void handler(req,res));
+server.requestTimeout=70000;
+const wss=new WebSocketServer({noServer:true,maxPayload:1024*1024,perMessageDeflate:false});
+server.on('upgrade',(req,socket,head)=>{
+ let url;try{url=new URL(req.url,'http://localhost');}catch{socket.destroy();return;}
+ const handle=url.searchParams.get('handle'),item=active.get(handle);
+ if(req.headers.origin!==ORIGIN||url.pathname!=='/api/avatar/ws'||!item||item.ws){socket.destroy();return;}
+ wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req,handle));
+});
+wss.on('connection',(ws,req,handle)=>{
+ const item=active.get(handle);if(!item){ws.close();return;}item.ws=ws;
+ const emit=(type,data={})=>{if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify({type,...data}));};
+ const avatar=createAvatar({env:process.env,WS:WebSocket,send:(type,data)=>emit(type,data),onReady:()=>emit('avatar_ready'),onEnd:(info)=>emit('avatar_speak_end',info||{}),onFailure:(reason)=>emit('avatar_error',{reason}),maxSeconds:MAX_SECONDS});
+ item.avatar=avatar;
+ ws.on('message',raw=>{
+  let message;try{message=JSON.parse(raw.toString());}catch{return;}
+  if(!active.has(handle))return;
+  if(message.type==='media_ready')avatar.media(message.ok===true,message.reason);
+  else if(message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<700000){if(!avatar.push(message.audio))emit('bridge_backpressure');}
+  else if(message.type==='end')avatar.end();
+  else if(message.type==='interrupt'){emit('bridge_notice',{detail:'Interrupción solicitada: el comando de cancelación requiere verificación con LiveAvatar'});}
+ });
+ ws.on('close',()=>{if(active.get(handle)===item)void stop(handle);});
+ ws.on('error',()=>{if(active.get(handle)===item)void stop(handle);});
+ void avatar.start();
+});
+if(require.main===module){
+ server.listen(Number(process.env.PORT||10000),'0.0.0.0',()=>console.log('AvatarECO '+VERSION+' listo, claves privadas '+(health().configured.openai?'presentes':'pendientes')));
+ const shutdown=()=>{server.close();Promise.allSettled([...active.keys()].map(stop)).finally(()=>process.exit(0));setTimeout(()=>process.exit(1),9000).unref();};
+ process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
+}
+module.exports={server,handler,active,stop,health};
