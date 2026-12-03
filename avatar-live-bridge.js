@@ -1,0 +1,110 @@
+/* AvatarECO: WebRTC GPT-Live -> PCM24k -> LiveAvatar LITE; una fuente audible. */
+(function(){
+'use strict';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function deadline(p,ms,label){let t;return Promise.race([p,new Promise((_,reject)=>{t=setTimeout(()=>reject(Error(label)),ms);})]).finally(()=>clearTimeout(t));}
+function baseUrl(){
+ const v=new URL(location.href).searchParams.get('liveBackend');
+ if(v){const u=new URL(v);if(u.protocol!=='https:')throw Error('El motor requiere HTTPS');return u.origin;}
+ return location.hostname.endsWith('.onrender.com')?location.origin:'';
+}
+async function post(base,path,body,signal){const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal});const d=await r.json();if(!r.ok)throw Error(d.error+(d.upstreamStatus?' (HTTP '+d.upstreamStatus+')':''));return d;}
+function encode(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
+class EcoLiveBridge{
+ constructor({base,context,mic,audioContext,onEvent,onError}){
+  Object.assign(this,{base,context,mic,ctx:audioContext,onEvent,onError});this.media=new MediaStream();this.abort=new AbortController();this.closed=false;this.events=new Map();this.speaking=false;this.suppressed=false;this.lastUser=0;
+ }
+ emit(type,data){this.onEvent?.(type,data);}
+ send(type,data={}){if(this.ws?.readyState===1&&this.ws.bufferedAmount<512000){this.ws.send(JSON.stringify({type,...data}));return true;}return false;}
+ fail(e){if(this.closed||this.failed)return;this.failed=true;this.onError?.(e instanceof Error?e:Error(String(e)));void this.stop();}
+ async prepare(){
+  const start=performance.now(), d=await post(this.base,'/api/live/prepare',{},this.abort.signal);
+  this.handle=d.handle;if(this.closed){await post(this.base,'/api/live/stop',{handle:d.handle}).catch(()=>{});throw Error('Preparación cancelada');}
+  const u=new URL(this.base);u.protocol='wss:';u.pathname='/api/avatar/ws';u.searchParams.set('handle',this.handle);
+  const ws=this.ws=new WebSocket(u);
+  await deadline(new Promise((resolve,reject)=>{
+   ws.onmessage=async ev=>{if(this.closed)return;try{const m=JSON.parse(ev.data);
+    if(m.type==='avatar_media'){await this.connectRoom(m);return;}
+    if(m.type==='avatar_ready'){this.ready=true;this.emit('prepared',{ms:performance.now()-start});resolve();return;}
+    if(m.type==='avatar_error'){throw Error('LiveAvatar: '+m.reason);}
+    if(m.type==='bridge_backpressure'){throw Error('El puente de audio perdió continuidad');}
+    if(m.type==='avatar_speak_start'){this.speaking=true;this.emit('speakStart',m);}
+    if(m.type==='avatar_speak_end'){this.speaking=false;this.emit('speakEnd',m);}
+    if(m.type==='avatar_interrupted'){this.emit('interrupted',m);}
+    if(m.type==='avatar_stage')this.emit('stage',m);
+   }catch(e){reject(e);this.fail(e);}};
+   ws.onclose=()=>{if(!this.closed){const e=Error('Conexión audiovisual cerrada');reject(e);this.fail(e);}};
+   ws.onerror=()=>{const e=Error('Error en canal audiovisual');reject(e);this.fail(e);};
+  }),65000,'LiveAvatar no confirmó preparación');
+  return this;
+ }
+ async connectRoom(m){
+  const sdk=await import('https://esm.sh/livekit-client@2.15.4?bundle');if(this.closed)return;
+  const room=this.room=new sdk.Room({adaptiveStream:false,dynacast:false});
+  const add=track=>{if(this.closed||!track?.mediaStreamTrack)return;const t=track.mediaStreamTrack;if(!this.media.getTracks().some(x=>x.id===t.id)){for(const old of this.media.getTracks().filter(x=>x.kind===t.kind))this.media.removeTrack(old);this.media.addTrack(t);}};
+  room.on(sdk.RoomEvent.TrackSubscribed,add);
+  room.on(sdk.RoomEvent.TrackUnsubscribed,track=>{const t=track.mediaStreamTrack;if(t)this.media.removeTrack(t);});
+  room.on(sdk.RoomEvent.Disconnected,()=>{if(!this.closed)this.fail(Error('LiveKit desconectado'));});
+  await room.connect(m.url,m.token,{autoSubscribe:true});
+  if(this.closed){await room.disconnect();return;}
+  for(const p of room.remoteParticipants.values())for(const pub of p.trackPublications.values())if(pub.track)add(pub.track);
+  const start=performance.now();while(!this.closed&&(!this.media.getVideoTracks().length||!this.media.getAudioTracks().length)&&performance.now()-start<25000)await sleep(100);
+  if(this.closed)return;
+  if(!this.media.getVideoTracks().length||!this.media.getAudioTracks().length)throw Error('LiveKit no entregó ambas pistas');
+  this.send('media_ready',{ok:true});
+ }
+ attach(video){if(this.closed)throw Error('Sesión cerrada');video.srcObject=this.media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
+ async begin(opening,context){
+  if(this.closed||!this.ready||this.pc)throw Error('Sesión no preparada o ya iniciada');
+  if(!this.ctx||!this.ctx.audioWorklet)throw Error('El navegador no admite AudioWorklet');
+  await this.ctx.resume();if(this.ctx.state!=='running')throw Error('Activa el sonido del navegador');
+  await this.ctx.audioWorklet.addModule(new URL('avatar-pcm-worklet.js',document.baseURI));
+  if(this.closed)throw Error('Sesión cerrada');
+  const pc=this.pc=new RTCPeerConnection();const ch=this.ch=pc.createDataChannel('oai-events');let started=false;
+  ch.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m.type==='session.started'){started=true;this.emit('voiceReady',{});}else if(m.type==='session.input_transcript.delta'){
+   const first=performance.now()-this.lastUser>900;this.lastUser=performance.now();
+   if(first&&this.speaking){this.send('interrupt');this.suppressed=true;this.speaking=false;this.emit('interruptRequested',{});}
+   this.emit('transcript',{role:'user',delta:m.delta,start:m.start_ms,end:m.end_ms});
+  }else if(m.type==='session.output_transcript.delta'){this.suppressed=false;this.emit('transcript',{role:'assistant',delta:m.delta,start:m.start_ms,end:m.end_ms});}
+  else if(m.type==='session.closed')this.fail(Error('OpenAI cerró la conversación'));
+  else if(m.type==='error')this.fail(Error(m.error?.message||'Error GPT-Live'));else if(m.type==='session.usage.updated')this.emit('usage',m);
+  }catch(e){this.fail(e);}};
+  ch.onclose=()=>{if(!this.closed)this.fail(Error('Canal GPT-Live cerrado'));};
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed'&&!this.closed)this.fail(Error('WebRTC GPT-Live desconectado'));};
+  pc.ontrack=e=>{if(e.track.kind==='audio'&&!this.closed)this.capture(e.track);};
+  for(const t of this.mic.getAudioTracks()){t.enabled=true;pc.addTrack(t,this.mic);}
+  const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
+  if(pc.iceGatheringState!=='complete')await deadline(new Promise(resolve=>{const f=()=>{if(pc.iceGatheringState==='complete'){pc.removeEventListener('icegatheringstatechange',f);resolve();}};pc.addEventListener('icegatheringstatechange',f);}),5000,'ICE no terminó').catch(()=>{});
+  if(this.closed)throw Error('Sesión cerrada');
+  const d=await post(this.base,'/api/live/start',{handle:this.handle,sdp:pc.localDescription.sdp,instructions:context||this.context,opening},this.abort.signal);
+  if(this.closed)throw Error('Sesión cerrada');
+  await pc.setRemoteDescription({type:'answer',sdp:d.sdp});
+  await deadline((async()=>{while(!this.closed&&!started)await sleep(50);if(this.closed)throw Error('Sesión cerrada');})(),18000,'GPT-Live no confirmó el inicio');
+  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs});
+ }
+ capture(track){
+  const source=this.source=this.ctx.createMediaStreamSource(new MediaStream([track]));
+  const node=this.pcm=new AudioWorkletNode(this.ctx,'eco-pcm',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+  const zero=this.zero=this.ctx.createGain();zero.gain.value=0;source.connect(node);node.connect(zero);zero.connect(this.ctx.destination);
+  let lastAudio=0,inUtterance=false;
+  node.port.onmessage=e=>{if(this.closed)return;const m=e.data;const n=performance.now();
+   if(m.level>.002){if(!inUtterance){inUtterance=true;this.emit('firstPCM',{});}lastAudio=n;}
+   if(this.suppressed){if(inUtterance){inUtterance=false;this.send('interrupt');}return;}
+   if(inUtterance&&n-lastAudio<420){if(!this.send('pcm',{audio:encode(new Uint8Array(m.pcm))}))this.fail(Error('Conexión de audio saturada'));}
+   else if(inUtterance){inUtterance=false;this.send('end');}
+  };
+ }
+ mute(muted){for(const t of this.mic.getAudioTracks())t.enabled=!muted;this.send('listening',{on:!muted});}
+ async stop(){
+  if(this.closed)return;this.closed=true;this.abort.abort();this.mute(true);
+  try{if(this.ch?.readyState==='open')this.ch.send(JSON.stringify({type:'session.close'}));}catch{}
+  try{this.pc?.close();}catch{}
+  for(const n of [this.source,this.pcm,this.zero])try{n?.disconnect();}catch{}
+  if(this.pcm)this.pcm.port.onmessage=null;
+  try{this.ws?.close();}catch{}
+  try{await this.room?.disconnect();}catch{}
+  if(this.handle)await post(this.base,'/api/live/stop',{handle:this.handle}).catch(()=>{});
+ }
+}
+window.EcoLiveBridge=EcoLiveBridge;window.ecoLiveBase=baseUrl;
+})();
