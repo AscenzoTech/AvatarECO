@@ -1,33 +1,40 @@
-# AvatarECO — motor GPT-Live + LiveAvatar LITE (fase de integración)
+# AvatarECO v2.9.0-live — motor GPT-Live 1.1 + LiveAvatar LITE
+Fecha: 2 de diciembre de 2026. Rama de ensayo: gpt-live-lite. NO fusionada con principal. NO modifica UniECO ni ECO-Realtime.
 
-Versión experimental 0.1.0 — 2 diciembre 2026. Rama `gpt-live-lite`. **No modifica el servicio de Universidad ECO.**
-
-## Deploy en Render, servicio NUEVO
-
-- Source: repositorio existente `AscenzoTech/AvatarECO`, rama `gpt-live-lite`.
-- Root Directory: `server`.
-- Runtime: Node (Node 22 o superior).
-- Build Command: `npm install`.
-- Start Command: `npm start`.
+## Deploy de ensayo independiente en Render
+Crear un Web Service nuevo desde el repositorio AscenzoTech/AvatarECO, rama gpt-live-lite.
+- Name: avatereco-live (si está disponible).
+- Runtime: Node.
+- Root Directory: **vacío** (la consola de producción está en la raíz del repositorio).
+- Build Command: `npm --prefix server install && npm --prefix server run check && npm --prefix server test`.
+- Start Command: `npm --prefix server start`.
 - Health Check Path: `/health`.
-- Variables privadas: `OPENAI_API_KEY`, `LIVEAVATAR_API_KEY`, `AVATAR_ECO_ID`. Opcionales: `OPENAI_LIVE_VOICE`, `MAX_SESSION_SECONDS`, `MAX_ACTIVE_SESSIONS`.
+- Variables privadas: OPENAI_API_KEY, LIVEAVATAR_API_KEY, AVATAR_ECO_ID (UUID del avatar de GOCSA, no el del instructor de UniECO).
+- Opcional: OPENAI_LIVE_VOICE=marin (voz de prueba; luciernaga también está disponible).
+- Opcional: MAX_ACTIVE_SESSIONS, MAX_SESSION_SECONDS. No se aplican estos límites cuando no se especifican. Considerar límites de concurrencia y presupuesto en las cuentas de proveedores antes de compartir públicamente la URL. No requiere acceso de usuario.
+- RENDER_EXTERNAL_URL es la URL del servicio que Render proporciona; si no existe, configurar PUBLIC_BASE_URL con la URL HTTPS pública.
+- Abrir la URL del nuevo servicio; sirve la consola de ensayo. No modificar la publicación de GitHub Pages estable. Si se prueba desde una copia de la rama en GitHub Pages, añadir ?liveBackend=URL_HTTPS_DEL_SERVICIO a esa página.
 
-## Protocolo de prueba actual
+## Arquitectura
+1. Producción prepara LiveAvatar LITE vía /api/live/prepare; un handle aleatorio de uso interno y automático vincula la conexión /api/avatar/ws. No hay login, ni claves introducidas por el operador. El WebSocket transmite exclusivamente eventos de control y PCM.
+2. El navegador se conecta a LiveKit de forma pasiva (2.26.1, recuperado de UniECO), recibe video y audio. Se conserva preparación silenciosa, lanzamiento, proyección independiente y escenas locales.
+3. Al lanzar el bloque, el navegador negocia WebRTC GPT-Live mediante SDP con /api/live/start. La sesión usa gpt-live-1.1, con oai-events y transcript del usuario/asistente. La apertura se solicita en session.input; su locución exacta no está garantizada por el modelo.
+4. Pista remota OpenAI -> AudioWorklet -> PCM16 24 kHz mono -> servidor -> LiveAvatar. Nunca se reproduce directamente la pista de OpenAI. El puente detecta silencio para sellar locuciones. La transcripción es exclusivamente registro y señal de interrupción; no alimenta una cadena STT/LLM/TTS.
+5. Se conserva escucha continua y mute manual. La interrupción se solicita por agent.interrupt al recibir el primer fragmento de transcripción de una nueva intervención mientras haya audio del avatar pendiente. Las fronteras e interrupciones dependen de detección aproximada, deben verificarse con audio real.
+6. LiveKit suministra la única fuente audible; se aplica ganancia 1.8 y compresor de UniECO (-5 dB, ratio 16, knee 3, attack .003, release .12). Si AudioContext no está activo, la pista original de LiveKit puede emplearse antes de desbloquear el sonido. La vista previa se mantiene silenciada.
+7. El cierre libera los nodos de audio, WebRTC, LiveKit, WebSocket y solicita cierre a ambos proveedores. Heartbeat WS detecta desconexiones; handles sin conectar expiran a los 120 segundos. Las claves permanecen en el servidor.
+8. Diagnóstico /health no revela valores de las claves. Indicadores: negociación inicial, conexión y PCM a inicio del habla de avatar. Las cifras de latencia conversacional extremo a extremo y eficacia de interrupciones deben obtenerse con un ensayo real.
 
-- `GET /health`: confirma configuración sin revelar secretos.
-- `POST /api/live/start` con `{sdp, instructions}`: negocia SDP con GPT-Live, genera `handle`, devuelve SDP respuesta.
-- WebSocket `/api/avatar/ws?handle=...`: inicia avatar LITE; emite `avatar_media` con credenciales efímeras de LiveKit. El navegador debe conectar LiveKit y confirmar `{type:'media_ready',ok:true}`.
-- El navegador envía PCM 16-bit mono 24 kHz en base64 como `{type:'pcm',audio:'...'}`; envía `{type:'end'}` al cerrar cada locución. Es **una integración de ensayo**, pendiente de validar encadenamiento real GPT-Live -> PCM -> LiveAvatar, gestión de interrupciones y sincronía.
-- `POST /api/live/stop` con `{handle}`: libera sesión, avatar y conexión OpenAI.
+## Pruebas y límites
+- `npm --prefix server run check`: sintaxis de todos los scripts nuevos y adaptados.
+- `npm --prefix server test`: pruebas locales sin facturación: salud, orígenes, cierre inexistente, acceso a consola y remuestreo.
+- No se certifica funcionamiento de proveedores, calidad de conversación, sincronía, Safari/iPad o recuperación real hasta que el servicio esté desplegado con las claves y se realicen ensayos.
+- Un servicio público sin autenticación puede recibir peticiones automatizadas y generar cargos; CORS no es autenticación. No publicar el enlace más allá del ensayo. El presupuesto de proveedores y límites opcionales son controles complementarios.
+- Los textos de diálogo se gestionan en la consola existente; no se almacena grabación en el nuevo servidor. Se configura store:false en GPT-Live.
+- El enfoque WebRTC implica un puente de audio en el navegador; el SDK oficial también describe implementaciones con WebSocket de audio directo, que no se adoptan aquí para conservar WebRTC.
 
-## Pendientes antes de activar en consola
+Referencias históricas: UniECO ce35c10e681ce035ed70eea1548bafda399e4739 y b5ac3f73efd9c2f655e6d7ce83c110089193c89a; ECO-Realtime 9f97f6dda5258717b9c2e9acf349e758367ba4fa y c17f130763bc125b845ab2e66242306e24d13eca.
+Documentación: https://developers.openai.com/api/docs/guides/voice-webrtc ; https://developers.openai.com/api/docs/guides/live-conversations ; https://docs.liveavatar.com/docs/lite-mode/events
 
-1. Capturar sin pérdida la pista remota OpenAI WebRTC, y convertirla correctamente a PCM para LiveAvatar, sin reproducir audio duplicado.
-2. Confirmar contrato exacto de eventos y cancelación/interrupción de LiveAvatar y GPT-Live con pruebas reales.
-3. Conectar motor a la consola existente; preservar todos los controles y ventana de proyección.
-4. Probar Safari, iPad, latencia real, gestión de errores, una sola fuente audible y cierre de recursos.
-5. Medir el riesgo del endpoint sin autenticación (requerimiento explícito del prototipo): límites de sesiones controlan concurrencia, no impiden abuso desde el mismo origen si hay scripts no confiables.
-
-## Recuperación
-
-Se mantiene el respaldo `respaldo-pre-gpt-live`, commit `9b88b0b3325e244e531fa8a843f0dacf9e2d6860`. No fusionar esta rama con principal antes de la validación final. No configurar Render hasta tener la ruta audiovisual integrada para evitar consumo no necesario.
+## Reversión
+La rama respaldo-pre-gpt-live conserva el commit 9b88b0b3325e244e531fa8a843f0dacf9e2d6860. La página estable y Apps Script previos quedan intactos. Para abandonar el ensayo, cerrar sesiones y suspender el servicio nuevo. No fusionar antes de validación por el operador.
