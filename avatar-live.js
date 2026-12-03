@@ -1,4 +1,4 @@
-/* AvatarECO v3.0.0 — conductora en vivo, presencia e intervenciones independientes. */
+/* AvatarECO v3.0.1 — inicialización completa y diagnóstico de arranque. */
 (()=>{
 'use strict';
 const baseExecute=execute, baseStop=stopActive, baseMic=toggleMic, baseUpdateMic=updateMic, baseCloseMic=closeMic;
@@ -48,7 +48,7 @@ function showPreparation(){
  if(motorState==='error'){check.textContent='Reintentar';statusText(motorError,true);return;}
  if(micPermission==='denied'){check.textContent='Habilitar micrófono';statusText('Micrófono sin permiso',true);return;}
  if(motorState==='ready'&&micReady()){statusText('Ensayo preparado');return;}
- statusText('Preparando ensayo…');
+ statusText(LIVE_BACKEND?'Comprobando servidor Render…':'Preparando ensayo…');
 }
 function prepareMic(retry=false){
  if(micReady())return Promise.resolve(micReserve);
@@ -69,8 +69,8 @@ function preparedAudio(){if(!micReady())throw Error('El micrófono no está prep
 function prepareAudioFromGesture(){try{const AudioAPI=window.AudioContext||window.webkitAudioContext;if(AudioAPI){if(!gestureAudioContext||gestureAudioContext.state==='closed')gestureAudioContext=new AudioAPI();const ctx=gestureAudioContext;if(ctx.state!=='running'){ctx.resume()?.catch(()=>{});const source=ctx.createBufferSource();source.buffer=ctx.createBuffer(1,128,ctx.sampleRate);source.connect(ctx.destination);source.onended=()=>source.disconnect();source.start();}}}catch{}}
 document.addEventListener('pointerdown',prepareAudioFromGesture,{capture:true,passive:true});
 async function request(action,data={},ms=60000){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms);try{const r=await fetch(CORPORATE_ENDPOINT,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,...data}),redirect:'follow',credentials:'omit',cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error('Apps Script respondió HTTP '+r.status+'.');let d;try{d=await r.json();}catch{throw Error('Apps Script no devolvió JSON. Revisa la versión y el acceso del despliegue.');}if(!d.ok)throw Error(d.error||'Solicitud rechazada');return d;}catch(e){if(e.name==='AbortError')throw Error('El motor tardó demasiado en responder.');if(e instanceof TypeError)throw Error('No se pudo conectar al motor. Revisa la red y la implementación.');throw e;}finally{clearTimeout(timer);}}
-async function connectMotor(){if(connectionTask)return connectionTask;motorState='checking';showPreparation();connectionTask=(async()=>{try{if(LIVE_BACKEND){const r=await fetch(LIVE_BACKEND+'/health',{cache:'no-store',signal:AbortSignal.timeout(25000)});const d=await r.json();if(!r.ok||!d.configured?.openai||!d.configured?.liveavatar)throw Error('Configura las tres variables privadas en Render.');if(d.model!=='gpt-live-1.1')throw Error('Motor GPT-Live incompatible');motorVersion=d.version;motorState='ready';motorError='';return true;}const d=await request('check',{},25000);if(!d.configured)throw Error('Faltan las claves API en Apps Script.');if(!['2.1','2.6','2.7'].includes(d.version))throw Error('Motor Apps Script incompatible.');motorVersion=d.version;motorState='ready';updatePerformance();motorError='';return true;}catch(e){motorState='error';motorError=e.message;return false;}finally{connectionTask=null;showPreparation();}})();return connectionTask;}
-check.onclick=()=>{prepareAudioFromGesture();if(!micReady())prepareMic(true);if(motorState!=='ready')connectMotor();};
+async function connectMotor(){if(connectionTask)return connectionTask;motorState='checking';showPreparation();connectionTask=(async()=>{try{if(LIVE_BACKEND){const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),60000);let r,d;try{r=await fetch(LIVE_BACKEND+'/health',{cache:'no-store',signal:ctrl.signal});d=await r.json();}finally{clearTimeout(timer);}if(!r.ok||!d.configured?.openai||!d.configured?.liveavatar)throw Error('Configura las tres variables privadas en Render.');if(d.model!=='gpt-live-1.1')throw Error('Motor GPT-Live incompatible');motorVersion=d.version;motorState='ready';motorError='';return true;}const d=await request('check',{},25000);if(!d.configured)throw Error('Faltan las claves API en Apps Script.');if(!['2.1','2.6','2.7'].includes(d.version))throw Error('Motor Apps Script incompatible.');motorVersion=d.version;motorState='ready';updatePerformance();motorError='';return true;}catch(e){motorState='error';motorError=e.name==='AbortError'?'Render no respondió durante el arranque. Pulsa Reintentar.':e.message;return false;}finally{connectionTask=null;showPreparation();}})();return connectionTask;}
+check.onclick=()=>{prepareAudioFromGesture();if(!LIVE_BACKEND&&!micReady())prepareMic(true);if(motorState!=='ready')connectMotor();};
 window.addEventListener('pagehide',releaseReserve);
 function alive(s){return !!s&&((live===s&&activeId===s.block.id)||prepared===s);}
 function onAir(s){return !!s&&live===s&&activeId===s.block.id;}
@@ -319,8 +319,8 @@ $('ecoLightView').checked=lightView;$('ecoLightView').onchange=()=>{lightView=$(
 $('ecoSilence').value=String(silenceMs);$('ecoSilence').onchange=()=>{silenceMs=Number($('ecoSilence').value)||1200;try{localStorage.setItem('AvatarECO.silenceMs',String(silenceMs));}catch{}updateMic();};
 $('openProjection').addEventListener('click',bindProjectionClose);
 window.addEventListener('beforeunload',dispose);
-updateButtons();
-// Solicitar solo el micrófono al cargar. No grabar ni iniciar LiveAvatar.
+render();
+// Preparar interfaz completa antes de consultar el motor. No grabar ni iniciar LiveAvatar.
 showPreparation();if(!LIVE_BACKEND)prepareMic().catch(()=>{});connectMotor().catch(()=>{});if(!LIVE_BACKEND)void loadSDK().catch(()=>{});
 window.addEventListener('beforeunload',()=>{releaseReserve();try{gestureAudioContext?.close()?.catch(()=>{});}catch{}});
 })();

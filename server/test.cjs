@@ -25,3 +25,25 @@ test('Stop de voz conserva avatar y conexión de evento',async()=>{let interrupt
 
 test('Cancelación anticipada no deja reiniciar el mismo token',async()=>{const item={voiceToken:null};assert.equal(await stopVoice(item,'token-pendiente'),false);assert.equal(item.cancelledTokens.has('token-pendiente'),true);});
 test('ruta de cierre de voz inexistente es idempotente',async()=>{const r=await fetch(url+'/api/live/voice-stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handle:'invalid',voiceToken:'token-123'})});assert.equal(r.status,200);assert.equal((await r.json()).closed,false);});
+
+
+test('consola carga el primer guion y conserva presencia entre locución y escucha',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const root=path.join(__dirname,'..'),h=fs.readFileSync(path.join(root,'index.html'),'utf8'),a=fs.readFileSync(path.join(root,'avatar-live.js'),'utf8'),b=fs.readFileSync(path.join(root,'avatar-live-bridge.js'),'utf8');
+ const ids=new Set([...h.matchAll(/\\bid="([^"]+)"/g)].map(x=>x[1]));
+ const make=()=>({hidden:false,dataset:{},style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},children:[],options:[],value:'',textContent:'',offsetWidth:200,scrollHeight:100,clientHeight:100,readyState:0,paused:true,duration:0,currentTime:0,setAttribute(){},getAttribute(){return null},hasAttribute(){return false},removeAttribute(){},addEventListener(){},append(...x){this.children.push(...x)},appendChild(x){this.children.push(x);return x},replaceChildren(...x){this.children=x},querySelector(){return make()},querySelectorAll(){return []},remove(){},pause(){this.paused=true},load(){},async play(){this.paused=false},add(x){this.options.push(x)},getBoundingClientRect(){return {top:0,bottom:0}},focus(){}});
+ const nodes=Object.fromEntries([...ids].map(id=>[id,make()]));nodes.overview.hidden=true;
+ const document={getElementById:id=>nodes[id]||null,body:make(),createElement:make,createTextNode:x=>x,querySelectorAll:()=>[],addEventListener(){}},window={addEventListener(){},scrollTo(){}};
+ const location={hostname:'avatereco-live.onrender.com',href:'https://avatereco-live.onrender.com/',origin:'https://avatereco-live.onrender.com',protocol:'https:'};
+ const counters={prepare:0,voice:0,stopVoice:0,stop:0};
+ class Fake{constructor(x){Object.assign(this,x)}async prepare(){this.ready=true;counters.prepare++}async attach(v){v.srcObject={}}async begin(){counters.voice++}mute(){}async stopVoice(){counters.stopVoice++}async stop(){this.closed=true;counters.stop++}}
+ const sandbox={document,window,location,URL,localStorage:{getItem:()=>null,setItem(){}},navigator:{},fetch:async()=>({ok:true,json:async()=>({configured:{openai:true,liveavatar:true},model:'gpt-live-1.1',version:'0.3.1'})}),Option:function(t,v){this.value=v},AbortController,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},performance:{now:()=>0},confirm:()=>true,make};
+ vm.createContext(sandbox);const inline=h.match(/<script>([\s\S]*?)<\/script>/)[1];vm.runInContext(inline+'\n'+b+'\n'+a+'\nopenProjection=()=>{popup={closed:false,addEventListener(){},focus(){}};projectionVideo=make();projectionStandby=make();};',sandbox);
+ window.EcoLiveBridge=Fake;
+ assert.equal(nodes.videoFields.hidden,false);assert.match(nodes.script.value,/Muy buenos días/);
+ await nodes.ecoEventPower.onclick();assert.equal(counters.prepare,1);assert.equal(counters.voice,0);
+ await nodes.micToggle.onclick();assert.equal(counters.voice,1);
+ nodes.ecoTalkStop.onclick();for(let i=0;i<15;i++)await Promise.resolve();
+ assert.equal(counters.stopVoice,1);assert.equal(counters.stop,0);
+ await nodes.micToggle.onclick();assert.equal(counters.voice,1);assert.match(nodes.micState.textContent,/ESCUCHA VISUAL/);
+});

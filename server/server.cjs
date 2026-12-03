@@ -7,7 +7,7 @@ const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
 const {createDirectAudio}=require('./direct-audio.cjs');
-const VERSION='0.3.0-gpt-live-lite';
+const VERSION='0.3.1-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -60,6 +60,7 @@ async function handler(req,res){
   if(pathname==='/api/live/voice-stop'){return send(res,200,{closed:await stopVoice(active.get(String(body.handle||'')),String(body.voiceToken||'')||null)});}
   if(!process.env.OPENAI_API_KEY||!avatarConfigured(process.env))return send(res,503,{error:'Configura OPENAI_API_KEY, LIVEAVATAR_API_KEY y AVATAR_ECO_ID en Render'});
   if(pathname==='/api/live/prepare'){
+   console.info('[AvatarECO] preparación solicitada');
    if(MAX_SESSIONS&&active.size>=MAX_SESSIONS)return send(res,429,{error:'Se alcanzó el máximo de sesiones simultáneas'});
    const handle=randomBytes(24).toString('hex');const timer=setTimeout(()=>void stop(handle),120000);timer.unref?.();active.set(handle,{id:null,timer,avatar:null,ws:null,created:now(),starting:false,voiceToken:null});return send(res,201,{handle,maxSessionSeconds:MAX_SECONDS});
   }
