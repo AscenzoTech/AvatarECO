@@ -58,3 +58,6 @@ La locución negocia una pista WebRTC sin capturar micrófono; el diálogo solic
 
 ## v3.0.1 — corrección de inicio
 Renderizado completo del primer bloque antes de verificar el servidor; mensajes de arranque y error visibles; comprobación de salud tolerante al arranque en frío. Prueba de ejecución de la interfaz con DOM y proveedor simulados: inicio, guion, cierre de voz y escucha. No modifica la arquitectura ni Universidad ECO. Reversión: 90b05ce86a9e27cc703d65e6aa4d908e60701be3.
+
+## v3.0.2 — locución sin micrófono físico
+GPT-Live requiere entrada activa aun durante una apertura. Para locución, Web Audio genera una pista de silencio local, que se libera al terminar la voz. Estado de inicio depende del evento de reproducción de LiveAvatar; Stop antes de dicho evento no confirma ni avanza el guion. Tiempo de seguridad de 25s tras conexión de voz; se mantiene la presencia, se deja pendiente el bloque. Diagnósticos sin contenido ni claves. La voz real todavía debe verificarse en ensayo. Reversión: 710d014b5cd0dd97f80b78d64885fef87699cd1d.

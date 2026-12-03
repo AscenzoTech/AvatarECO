@@ -57,6 +57,13 @@ class EcoLiveBridge{
   this.send('media_ready',{ok:true});
  }
  attach(video){if(this.closed)throw Error('Sesión cerrada');let media=this.media;const track=this.media.getAudioTracks()[0];if(track&&this.ctx?.state==='running'){if(this.gainTrack!==track){for(const n of this.gainNodes||[])try{n.disconnect();}catch{};const source=this.ctx.createMediaStreamSource(new MediaStream([track])),gain=this.ctx.createGain(),compressor=this.ctx.createDynamicsCompressor(),dest=this.ctx.createMediaStreamDestination();gain.gain.value=1.8;compressor.threshold.value=-5;compressor.knee.value=3;compressor.ratio.value=16;compressor.attack.value=.003;compressor.release.value=.12;source.connect(gain);gain.connect(compressor);compressor.connect(dest);this.gainNodes=[source,gain,compressor];this.gainTrack=track;this.gainStream=dest.stream;}media=new MediaStream([...this.media.getVideoTracks(),...this.gainStream.getAudioTracks()]);}video.srcObject=media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
+ // GPT-Live needs a running input timeline, even for an opening without a caller.
+ makeSilentInput(){
+  const dest=this.ctx.createMediaStreamDestination(),source=this.ctx.createConstantSource();
+  source.offset.value=0;source.connect(dest);source.start();
+  this.silentInput={source,dest};return dest.stream;
+ }
+ releaseSilentInput(){const s=this.silentInput;this.silentInput=null;if(!s)return;try{s.source.stop();s.source.disconnect();}catch{}for(const t of s.dest.stream.getTracks())t.stop();}
  async begin(opening,context,scripted=false){
   if(this.closed||!this.ready||this.pc)throw Error('Sesión no preparada o ya iniciada');
   if(!this.ctx)throw Error('El navegador no admite AudioContext');
@@ -77,7 +84,7 @@ class EcoLiveBridge{
   pc.onconnectionstatechange=()=>{if(valid()&&['failed','closed'].includes(pc.connectionState))this.emit('voiceError',{reason:'WebRTC GPT-Live desconectado'});};
   pc.ontrack=e=>{if(valid()&&e.track.kind==='audio'&&this.audioRoute==='browser')this.capture(e.track);};
   // Play confirma la conexión antes de habilitar la captura; beginOpening habilita después.
-  if(scripted){pc.addTransceiver('audio',{direction:'sendrecv'});}else{for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}}
+  if(scripted){const stream=this.makeSilentInput();for(const t of stream.getAudioTracks()){t.enabled=true;pc.addTrack(t,stream);}}else{for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}}
   const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
   if(pc.iceGatheringState!=='complete')await deadline(new Promise(resolve=>{const f=()=>{if(pc.iceGatheringState==='complete'){pc.removeEventListener('icegatheringstatechange',f);resolve();}};pc.addEventListener('icegatheringstatechange',f);}),10000,'No se completó la conexión de red (ICE)');
   if(!valid())throw Error('Intervención cancelada');
@@ -103,7 +110,7 @@ class EcoLiveBridge{
  mute(muted){for(const t of this.mic?.getAudioTracks()||[])t.enabled=!muted;this.send('listening',{on:!muted});}
  async stopVoice(){
   const token=this.voiceToken;this.voiceEpoch++;this.voiceAbort?.abort();this.mute(true);this.voiceToken=null;
-  const ch=this.ch,pc=this.pc;this.ch=null;this.pc=null;
+  const ch=this.ch,pc=this.pc;this.ch=null;this.pc=null;this.releaseSilentInput();
   try{if(ch?.readyState==='open')ch.send(JSON.stringify({type:'session.close'}));}catch{}
   try{pc?.close();}catch{}
   if(this.pcm)this.pcm.port.onmessage=null;

@@ -36,14 +36,17 @@ test('consola carga el primer guion y conserva presencia entre locución y escuc
  const document={getElementById:id=>nodes[id]||null,body:make(),createElement:make,createTextNode:x=>x,querySelectorAll:()=>[],addEventListener(){}},window={addEventListener(){},scrollTo(){}};
  const location={hostname:'avatereco-live.onrender.com',href:'https://avatereco-live.onrender.com/',origin:'https://avatereco-live.onrender.com',protocol:'https:'};
  const counters={prepare:0,voice:0,stopVoice:0,stop:0};
- class Fake{constructor(x){Object.assign(this,x)}async prepare(){this.ready=true;counters.prepare++}async attach(v){v.srcObject={}}async begin(){counters.voice++}mute(){}async stopVoice(){counters.stopVoice++}async stop(){this.closed=true;counters.stop++}}
- const sandbox={document,window,location,URL,localStorage:{getItem:()=>null,setItem(){}},navigator:{},fetch:async()=>({ok:true,json:async()=>({configured:{openai:true,liveavatar:true},model:'gpt-live-1.1',version:'0.3.1'})}),Option:function(t,v){this.value=v},AbortController,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},performance:{now:()=>0},confirm:()=>true,make};
+ class Fake{constructor(x){Object.assign(this,x)}async prepare(){this.ready=true;counters.prepare++}async attach(v){v.srcObject={}}async begin(opening,ctx,scripted){counters.voice++;if(scripted&&counters.voice===2){this.onEvent('speakStart',{});this.onEvent('transcript',{role:'assistant',delta:opening});this.onEvent('speakEnd',{});}}mute(){}async stopVoice(){counters.stopVoice++}async stop(){this.closed=true;counters.stop++}}
+ let confirmations=0;const sandbox={document,window,location,URL,localStorage:{getItem:()=>null,setItem(){}},navigator:{},fetch:async()=>({ok:true,json:async()=>({configured:{openai:true,liveavatar:true},model:'gpt-live-1.1',version:'0.3.1'})}),Option:function(t,v){this.value=v},AbortController,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},performance:{now:()=>0},confirm:()=>{confirmations++;return true;},make};
  vm.createContext(sandbox);const inline=h.match(/<script>([\s\S]*?)<\/script>/)[1];vm.runInContext(inline+'\n'+b+'\n'+a+'\nopenProjection=()=>{popup={closed:false,addEventListener(){},focus(){}};projectionVideo=make();projectionStandby=make();};',sandbox);
  window.EcoLiveBridge=Fake;
  assert.equal(nodes.videoFields.hidden,false);assert.match(nodes.script.value,/Muy buenos días/);
  await nodes.ecoEventPower.onclick();assert.equal(counters.prepare,1);assert.equal(counters.voice,0);
  await nodes.micToggle.onclick();assert.equal(counters.voice,1);
  nodes.ecoTalkStop.onclick();for(let i=0;i<15;i++)await Promise.resolve();
- assert.equal(counters.stopVoice,1);assert.equal(counters.stop,0);
- await nodes.micToggle.onclick();assert.equal(counters.voice,1);assert.match(nodes.micState.textContent,/ESCUCHA VISUAL/);
+ assert.equal(counters.stopVoice,1);assert.equal(counters.stop,0);assert.equal(confirmations,0);assert.match(nodes.message.textContent,/No se inició la locución/);
+ await nodes.micToggle.onclick();assert.equal(counters.voice,2);nodes.ecoTalkStop.onclick();for(let i=0;i<15;i++)await Promise.resolve();assert.equal(counters.stopVoice,2);assert.equal(confirmations,0);
+ await nodes.micToggle.onclick();assert.equal(counters.voice,2);assert.match(nodes.micState.textContent,/ESCUCHA VISUAL/);
 });
+
+test('locución genera pista activa de silencio y la libera sin micrófono físico',()=>{const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');const window={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','avatar-live-bridge.js'),'utf8'),{window});let started=0,stopped=0,trackStopped=0;const track={stop(){trackStopped++;}};const stream={getTracks:()=>[track]};const source={offset:{value:1},connect(){},start(){started++;},stop(){stopped++;},disconnect(){}};const obj={ctx:{createMediaStreamDestination:()=>({stream}),createConstantSource:()=>source}};assert.equal(window.EcoLiveBridge.prototype.makeSilentInput.call(obj),stream);assert.equal(source.offset.value,0);assert.equal(started,1);window.EcoLiveBridge.prototype.releaseSilentInput.call(obj);assert.equal(stopped,1);assert.equal(trackStopped,1);assert.equal(obj.silentInput,null);});

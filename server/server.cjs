@@ -7,7 +7,7 @@ const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
 const {createDirectAudio}=require('./direct-audio.cjs');
-const VERSION='0.3.1-gpt-live-lite';
+const VERSION='0.3.2-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -36,12 +36,12 @@ function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',conf
 async function attachDirect(item,handle,token){
  const route=new WebSocket('wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(item.id)+'/attach',{headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},handshakeTimeout:4500,perMessageDeflate:false,maxPayload:2*1024*1024});
  item.sideband=route;let ready=false,settled=false;
- const emit=(type,data={})=>{if(item.ws?.readyState===WebSocket.OPEN)item.ws.send(JSON.stringify({type,...data}));};
+ const emit=(type,data={})=>{if(type==='audio_first_pcm')console.info('[Audio] primer PCM audible de OpenAI');if(item.ws?.readyState===WebSocket.OPEN)item.ws.send(JSON.stringify({type,voiceToken:token,...data}));};
  return new Promise(resolve=>{
   const done=ok=>{if(settled)return;settled=true;clearTimeout(timeout);resolve(ok);};
   const timeout=setTimeout(()=>{if(!ready){route.terminate();done(false);}},5000);
   route.on('open',()=>{if(settled||active.get(handle)!==item||item.voiceToken!==token){route.close();done(false);return;}ready=true;item.audioRoute='direct';item.directAudio=createDirectAudio({avatar:item.avatar,emit});console.info('[Audio] direct sideband connected');done(true);});
-  route.on('message',raw=>{if(!ready||active.get(handle)!==item||item.voiceToken!==token)return;try{const e=JSON.parse(raw.toString());if(e.type==='session.output_audio.delta')item.directAudio?.receive(e);else if(e.type==='session.closed'){emit('voice_error',{voiceToken:token,reason:'OpenAI terminó la intervención'});void stopVoice(item,token);}}catch(e){console.warn('[Audio] sideband event failed',e.message);}});
+  route.on('message',raw=>{if(!ready||active.get(handle)!==item||item.voiceToken!==token)return;try{const e=JSON.parse(raw.toString());if(e.type==='session.output_audio.delta')item.directAudio?.receive(e);else if(e.type==='session.output_transcript.delta'&&!item.loggedTranscript){item.loggedTranscript=true;console.info('[Audio] primera transcripción de OpenAI');}else if(e.type==='error'){console.warn('[Audio] error comunicado por OpenAI',e.error?.code||'sin código');}else if(e.type==='session.closed'){emit('voice_error',{voiceToken:token,reason:'OpenAI terminó la intervención'});void stopVoice(item,token);}}catch(e){console.warn('[Audio] sideband event failed',e.message);}});
   route.on('error',()=>{if(!ready){done(false);route.terminate();}});
   route.on('close',()=>{if(!ready){done(false);return;}if(active.get(handle)===item&&item.voiceToken===token){emit('voice_error',{voiceToken:token,reason:'Conexión directa de audio cerrada; vuelve a pulsar Play'});void stopVoice(item,token);}});
  });
@@ -74,7 +74,7 @@ async function handler(req,res){
   const opening=typeof body.opening==='string'?body.opening:'';if(opening.length>20000)return send(res,413,{error:'El guion supera 20 000 caracteres; no se recortó.'});
   const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:process.env.OPENAI_LIVE_VOICE||'marin'}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
   if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:body.scripted===true?'Pronuncia AHORA una sola vez el siguiente guion exactamente como está escrito, sin agregar, resumir, preguntar, saludar de nuevo ni improvisar. Luego guarda silencio hasta que producción cierre la intervención. GUION:\n'+opening:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
-  item.starting=true;item.voiceToken=token;
+  item.starting=true;item.voiceToken=token;item.loggedTranscript=false;console.info('[OpenAI] inicio '+(body.scripted?'locución':'diálogo')+' · caracteres de apertura '+opening.length);
   const start=now();
   try{
   const upstream=await fetch(OPENAI,{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session,transport:{type:'webrtc',sdp:body.sdp}}),signal:AbortSignal.timeout(25000)});
@@ -99,7 +99,7 @@ server.on('upgrade',(req,socket,head)=>{
 wss.on('connection',(ws,req,handle)=>{
  const item=active.get(handle);if(!item){ws.close();return;}item.ws=ws;clearTimeout(item.timer);item.timer=null;
  let responsive=true;const pulse=setInterval(()=>{if(!responsive){ws.terminate();return;}responsive=false;try{ws.ping();}catch{ws.terminate();}},30000);pulse.unref?.();ws.on('pong',()=>{responsive=true;});
- const emit=(type,data={})=>{if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify({type,...data}));};
+ const emit=(type,data={})=>{if(type==='avatar_speak_start')console.info('[LiveAvatar] inicio de reproducción de voz');if(type==='avatar_speak_end')console.info('[LiveAvatar] fin de reproducción de voz');if(ws.readyState===WebSocket.OPEN&&ws.bufferedAmount<1024*1024)ws.send(JSON.stringify({type,...data}));};
  const avatar=createAvatar({env:process.env,WS:WebSocket,send:(type,data)=>emit(type,data),onReady:()=>emit('avatar_ready'),onEnd:(info)=>emit('avatar_speak_end',info||{}),onFailure:(reason)=>{emit('avatar_error',{reason});void stop(handle);},maxSeconds:MAX_SECONDS});
  item.avatar=avatar;
  ws.on('message',raw=>{
