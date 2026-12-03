@@ -44,3 +44,6 @@ Play prepara y lanza el diálogo cuando no hay sesión; durante la conversación
 
 ## 2.9.2 — proyección única y conversación temática
 Se conserva una sola salida audiovisual visible (ventana independiente). En Render se desactivan la vista previa, el espejo de canvas y la preparación anticipada de pistas; se mantiene el estado textual de la proyección, el control de video local y las transiciones en la ventana pública. Al pulsar Play o lanzar un video se abre la proyección si no existe. El contexto de café autoriza de manera explícita abordar conferencias, ideas, reflexiones y aplicaciones sin convertir ejemplos en hechos confirmados ni revelar temas confidenciales. Reversión: cee5e9a49208176c0487793faf05bedac942a076.
+
+## 2.9.3 — tres controles únicos
+Play inicia el bloque seleccionado o reanuda micrófono/video. Pausa silencia el micrófono del avatar (sin desconectar) o pausa video local. Stop finaliza el bloque y desconecta. Los controles duplicados quedan ocultos en Render; el botón Play también permite recuperar audio bloqueado por el navegador. Ventana independiente única; la consola conserva estado, selección del programa y guion. No se modifica Universidad ECO. Reversión: df6b1a7be2cb89be73a1a66674f9d1030bac5dde.
