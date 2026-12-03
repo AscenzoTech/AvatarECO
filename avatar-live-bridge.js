@@ -12,7 +12,7 @@ async function post(base,path,body,signal){const r=await fetch(base+path,{method
 function encode(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
 class EcoLiveBridge{
  constructor({base,context,mic,audioContext,onEvent,onError}){
-  Object.assign(this,{base,context,mic,ctx:audioContext,onEvent,onError});this.media=new MediaStream();this.abort=new AbortController();this.closed=false;this.events=new Map();this.speaking=false;this.suppressed=false;this.lastUser=0;
+  Object.assign(this,{base,context,mic,ctx:audioContext,onEvent,onError});this.media=new MediaStream();this.abort=new AbortController();this.closed=false;this.events=new Map();this.speaking=false;this.suppressed=false;this.lastUser=0;this.audioRoute='pending';
  }
  emit(type,data){this.onEvent?.(type,data);}
  send(type,data={}){if(this.ws?.readyState===1&&this.ws.bufferedAmount<512000){this.ws.send(JSON.stringify({type,...data}));return true;}return false;}
@@ -31,6 +31,8 @@ class EcoLiveBridge{
     if(m.type==='avatar_speak_start'){this.speaking=true;this.playingId=m.utterance;this.emit('speakStart',m);}
     if(m.type==='avatar_speak_end'){if(this.playingId&&m.utterance&&m.utterance!==this.playingId)return;this.speaking=false;this.audioPending=false;this.emit('speakEnd',m);}
     if(m.type==='avatar_interrupted'){this.emit('interrupted',m);}
+    if(m.type==='audio_first_pcm')this.emit('firstPCM',{});
+    if(m.type==='audio_stats')this.emit('audioStats',m);
     if(m.type==='avatar_stage')this.emit('stage',m);
    }catch(e){reject(e);this.fail(e);}};
    ws.onclose=()=>{if(!this.closed){const e=Error('Conexión audiovisual cerrada');reject(e);this.fail(e);}};
@@ -56,14 +58,13 @@ class EcoLiveBridge{
  attach(video){if(this.closed)throw Error('Sesión cerrada');let media=this.media;const track=this.media.getAudioTracks()[0];if(track&&this.ctx?.state==='running'){if(this.gainTrack!==track){for(const n of this.gainNodes||[])try{n.disconnect();}catch{};const source=this.ctx.createMediaStreamSource(new MediaStream([track])),gain=this.ctx.createGain(),compressor=this.ctx.createDynamicsCompressor(),dest=this.ctx.createMediaStreamDestination();gain.gain.value=1.8;compressor.threshold.value=-5;compressor.knee.value=3;compressor.ratio.value=16;compressor.attack.value=.003;compressor.release.value=.12;source.connect(gain);gain.connect(compressor);compressor.connect(dest);this.gainNodes=[source,gain,compressor];this.gainTrack=track;this.gainStream=dest.stream;}media=new MediaStream([...this.media.getVideoTracks(),...this.gainStream.getAudioTracks()]);}video.srcObject=media;video.playsInline=true;video.setAttribute('playsinline','');return Promise.resolve();}
  async begin(opening,context){
   if(this.closed||!this.ready||this.pc)throw Error('Sesión no preparada o ya iniciada');
-  if(!this.ctx||!this.ctx.audioWorklet)throw Error('El navegador no admite AudioWorklet');
+  if(!this.ctx)throw Error('El navegador no admite AudioContext');
   await this.ctx.resume();if(this.ctx.state!=='running')throw Error('Activa el sonido del navegador');
-  await this.ctx.audioWorklet.addModule(new URL('avatar-pcm-worklet.js',document.baseURI));
   if(this.closed)throw Error('Sesión cerrada');
   const pc=this.pc=new RTCPeerConnection();const ch=this.ch=pc.createDataChannel('oai-events');let started=false;
   ch.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m.type==='session.started'){started=true;this.emit('voiceReady',{});}else if(m.type==='session.input_transcript.delta'){
    const first=performance.now()-this.lastUser>900;this.lastUser=performance.now();
-   if(first&&(this.speaking||this.audioPending)){this.send('interrupt');this.suppressed=true;this.speaking=false;this.audioPending=false;this.emit('interruptRequested',{});}
+   if(this.audioRoute==='browser'&&first&&(this.speaking||this.audioPending)){this.send('interrupt');this.suppressed=true;this.speaking=false;this.audioPending=false;this.emit('interruptRequested',{});}
    this.emit('transcript',{role:'user',delta:m.delta,start:m.start_ms,end:m.end_ms});
   }else if(m.type==='session.output_transcript.delta'){this.suppressed=false;this.emit('transcript',{role:'assistant',delta:m.delta,start:m.start_ms,end:m.end_ms});}
   else if(m.type==='session.closed')this.fail(Error('OpenAI cerró la conversación'));
@@ -71,7 +72,7 @@ class EcoLiveBridge{
   }catch(e){this.fail(e);}};
   ch.onclose=()=>{if(!this.closed)this.fail(Error('Canal GPT-Live cerrado'));};
   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed'&&!this.closed)this.fail(Error('WebRTC GPT-Live desconectado'));};
-  pc.ontrack=e=>{if(e.track.kind==='audio'&&!this.closed)this.capture(e.track);};
+  pc.ontrack=e=>{if(e.track.kind==='audio'&&!this.closed&&this.audioRoute==='browser')this.capture(e.track);};
   // Play confirma la conexión antes de habilitar la captura; beginOpening habilita después.
   for(const t of this.mic.getAudioTracks()){t.enabled=false;pc.addTrack(t,this.mic);}
   const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
@@ -79,9 +80,10 @@ class EcoLiveBridge{
   if(this.closed)throw Error('Sesión cerrada');
   const d=await post(this.base,'/api/live/start',{handle:this.handle,sdp:pc.localDescription.sdp,instructions:context||this.context,opening},this.abort.signal);
   if(this.closed)throw Error('Sesión cerrada');
+  this.audioRoute=d.audioRoute||'browser';if(this.audioRoute==='browser')await this.ctx.audioWorklet.addModule(new URL('avatar-pcm-worklet.js?v=0.2.4',document.baseURI));
   await pc.setRemoteDescription({type:'answer',sdp:d.sdp});
   await deadline((async()=>{while(!this.closed&&!started)await sleep(50);if(this.closed)throw Error('Sesión cerrada');})(),18000,'GPT-Live no confirmó el inicio');
-  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs});
+  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs,audioRoute:this.audioRoute});
  }
  capture(track){
   const source=this.source=this.ctx.createMediaStreamSource(new MediaStream([track]));
@@ -91,7 +93,7 @@ class EcoLiveBridge{
   node.port.onmessage=e=>{if(this.closed)return;const m=e.data;const n=performance.now();
    if(this.suppressed){inUtterance=false;return;}
    if(m.level>.002){if(!inUtterance){inUtterance=true;this.audioPending=true;this.emit('firstPCM',{});}lastAudio=n;}
-   if(inUtterance&&n-lastAudio<420){if(!this.send('pcm',{audio:encode(new Uint8Array(m.pcm))}))this.fail(Error('Conexión de audio saturada'));}
+   if(inUtterance&&n-lastAudio<1250){if(!this.send('pcm',{audio:encode(new Uint8Array(m.pcm))}))this.fail(Error('Conexión de audio saturada'));}
    else if(inUtterance){inUtterance=false;this.send('end');}
   };
  }

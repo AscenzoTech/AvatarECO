@@ -51,7 +51,7 @@ function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fe
   while(pcm.length>=(first?28800:48000)){const len=first?28800:48000;const chunk=pcm.subarray(0,len);pcm=pcm.subarray(len);first=false;if(!command('agent.speak',{event_id:utterance,audio:chunk.toString('base64')}))return false;}
   return true;
  }
- function end(){if(!utterance)return false;const id=utterance;if(pcm.length&&!command('agent.speak',{event_id:id,audio:pcm.toString('base64')}))return false;pcm=Buffer.alloc(0);utterance=null;first=true;return command('agent.speak_end');}
+ function end(){if(!utterance)return false;const id=utterance;if(pcm.length&&!command('agent.speak',{event_id:id,audio:pcm.toString('base64')}))return false;pcm=Buffer.alloc(0);utterance=null;first=true;return command('agent.speak_end',{event_id:id});}
  function interrupt(){utterance=null;pcm=Buffer.alloc(0);first=true;return command('agent.interrupt');}
  return {start,close,command,push,end,interrupt,get ready(){return !closing&&controlReady&&mediaReady;},get closed(){return closing;},media(ok,reason){if(!ok){const r=['sdk','room','video','audio','timeout','disconnected'].includes(reason)?reason:'unknown';fail('browser-'+r);return;}if(!mediaReady){mediaReady=true;report('media-ready');announce();}}};
 }

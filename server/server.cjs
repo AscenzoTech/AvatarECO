@@ -6,7 +6,8 @@ const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
-const VERSION='0.2.3-gpt-live-lite';
+const {createDirectAudio}=require('./direct-audio.cjs');
+const VERSION='0.2.4-gpt-live-lite';
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
@@ -21,8 +22,21 @@ function send(res,status,data){res.writeHead(status,{'Content-Type':'application
 function cors(req,res){const o=req.headers.origin;if(o&&!allowedOrigins.has(o))return false;if(o){res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type');}return true;}
 async function json(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>512000)throw Object.assign(Error('Solicitud demasiado grande'),{status:413});}try{return JSON.parse(raw);}catch{throw Object.assign(Error('JSON inválido'),{status:400});}}
 async function hangup(id){if(!id||!process.env.OPENAI_API_KEY)return;try{const r=await fetch(OPENAI+'/'+encodeURIComponent(id)+'/hangup',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(7000)});if(!r.ok)console.warn('GPT-Live hangup HTTP',r.status);}catch(e){console.warn('GPT-Live hangup no confirmado',e.message);}}
-async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
-function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'webrtc-pcm-browser'};}
+async function stop(handle){const item=active.get(handle);if(!item)return false;active.delete(handle);clearTimeout(item.timer);item.directAudio?.stop();try{item.sideband?.close();}catch{}try{item.avatar?.close();item.ws?.close(1000,'Sesión finalizada');}catch{}await hangup(item.id);return true;}
+function health(){return {ok:true,version:VERSION,model:MODEL,avatar:'LITE',configured:{openai:!!process.env.OPENAI_API_KEY,liveavatar:avatarConfigured(process.env)},activeSessions:active.size,maxActiveSessions:MAX_SESSIONS,maxSessionSeconds:MAX_SECONDS,bridge:'webrtc-sideband-pcm-direct',browserFallback:true};}
+async function attachDirect(item,handle){
+ const route=new WebSocket('wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(item.id)+'/attach',{headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY},handshakeTimeout:4500,perMessageDeflate:false,maxPayload:2*1024*1024});
+ item.sideband=route;let ready=false,settled=false;
+ const emit=(type,data={})=>{if(item.ws?.readyState===WebSocket.OPEN)item.ws.send(JSON.stringify({type,...data}));};
+ return new Promise(resolve=>{
+  const done=ok=>{if(settled)return;settled=true;clearTimeout(timeout);resolve(ok);};
+  const timeout=setTimeout(()=>{if(!ready){route.terminate();done(false);}},5000);
+  route.on('open',()=>{if(settled||active.get(handle)!==item){route.close();done(false);return;}ready=true;item.audioRoute='direct';item.directAudio=createDirectAudio({avatar:item.avatar,emit});console.info('[Audio] direct sideband connected');done(true);});
+  route.on('message',raw=>{if(!ready||active.get(handle)!==item)return;try{const e=JSON.parse(raw.toString());if(e.type==='session.output_audio.delta')item.directAudio?.receive(e);else if(e.type==='session.closed')void stop(handle);}catch(e){console.warn('[Audio] sideband event failed',e.message);}});
+  route.on('error',()=>{if(!ready){done(false);route.terminate();}});
+  route.on('close',()=>{if(!ready){done(false);return;}if(active.get(handle)===item){item.directAudio?.stop();emit('avatar_error',{reason:'Conexión directa de audio cerrada; reinicia la conversación'});void stop(handle);}});
+ });
+}
 async function handler(req,res){
  const pathname=new URL(req.url,'http://localhost').pathname;
  if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
@@ -55,7 +69,7 @@ async function handler(req,res){
   if(typeof id!=='string'||typeof answer!=='string'){item.starting=false;if(id)void hangup(id);return send(res,502,{error:'Respuesta SDP incompleta'});}
   if(active.get(handle)!==item){await hangup(id);return send(res,409,{error:'La preparación fue cancelada'});}
   item.id=id;item.starting=false;clearTimeout(item.timer);item.timer=MAX_SECONDS?setTimeout(()=>void stop(handle),MAX_SECONDS*1000):null;item.timer?.unref?.();
-  return send(res,201,{handle,sdp:answer,model:MODEL,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
+  const direct=process.env.AVATAR_AUDIO_ROUTE!=='browser'&&await attachDirect(item,handle);if(active.get(handle)!==item)return send(res,409,{error:'La sesión se cerró durante la preparación'});if(!direct){item.audioRoute='browser';console.info('[Audio] browser fallback');}return send(res,201,{handle,sdp:answer,model:MODEL,audioRoute:item.audioRoute,maxSessionSeconds:MAX_SECONDS,negotiationMs:now()-start});
  }catch(e){console.error('AvatarECO API',e.message);if(!res.headersSent)send(res,e.status||502,{error:e.status?e.message:'Fallo de comunicación con el proveedor'});}
 }
 const server=http.createServer((req,res)=>void handler(req,res));
@@ -77,9 +91,9 @@ wss.on('connection',(ws,req,handle)=>{
   let message;try{message=JSON.parse(raw.toString());}catch{return;}
   if(!active.has(handle)||!message||typeof message!=='object')return;
   if(message.type==='media_ready')avatar.media(message.ok===true,message.reason);
-  else if(message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<=16000&&/^[A-Za-z0-9+/]+={0,2}$/.test(message.audio)){if(!avatar.push(message.audio))emit('bridge_backpressure');}
-  else if(message.type==='end')avatar.end();
-  else if(message.type==='interrupt')avatar.interrupt();
+  else if(item.audioRoute!=='direct'&&message.type==='pcm'&&typeof message.audio==='string'&&message.audio.length<=16000&&/^[A-Za-z0-9+/]+={0,2}$/.test(message.audio)){if(!avatar.push(message.audio))emit('bridge_backpressure');}
+  else if(item.audioRoute!=='direct'&&message.type==='end')avatar.end();
+  else if(item.audioRoute!=='direct'&&message.type==='interrupt')avatar.interrupt();
   else if(message.type==='listening')avatar.command(message.on?'agent.start_listening':'agent.stop_listening');
  });
  ws.on('close',()=>{clearInterval(pulse);if(active.get(handle)===item)void stop(handle);});

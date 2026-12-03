@@ -47,3 +47,6 @@ Se conserva una sola salida audiovisual visible (ventana independiente). En Rend
 
 ## 2.9.3 — tres controles únicos
 Play inicia el bloque seleccionado o reanuda micrófono/video. Pausa silencia el micrófono del avatar (sin desconectar) o pausa video local. Stop finaliza el bloque y desconecta. Los controles duplicados quedan ocultos en Render; el botón Play también permite recuperar audio bloqueado por el navegador. Ventana independiente única; la consola conserva estado, selección del programa y guion. No se modifica Universidad ECO. Reversión: df6b1a7be2cb89be73a1a66674f9d1030bac5dde.
+
+## 2.9.4 — audio directo y conversación amplia
+Sideband oficial GPT-Live refleja PCM16 24kHz en Render. WebRTC sigue transportando el micrófono; el navegador no recaptura la voz en modo directo. Se conserva fallback inicial al puente anterior si no abre sideband (AVATAR_AUDIO_ROUTE=browser permite forzarlo). Los eventos directos no ofrecen fin de turno: cierre por 1.25s de silencio o 1.5s sin datos; no se cancela por fragmentos de transcripción en modo directo, lo que puede dejar audio previamente en cola al interrumpir. Mantiene buffer y event_id de Universidad ECO. Diagnóstico muestra ruta y huecos. En café se amplía ancho/alto del chat y se integran fragmentos en curso. Prueba audiovisual pendiente. Reversión d094a11d3511d41aeecbff441786cdf818b02528.
