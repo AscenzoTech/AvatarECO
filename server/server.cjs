@@ -7,15 +7,15 @@ const {randomBytes}=require('node:crypto');
 const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
 const {createDirectAudio}=require('./direct-audio.cjs');
-const {SANTA_ID,SANTA_VOICE,FAREWELL,GREETING,duration,demoData,buildSantaPrompt}=require('./santa.cjs');
-const VERSION='0.3.10-gpt-live-lite';
+const {SANTA_ID,FAREWELL,GREETING,duration,demoData,buildSantaPrompt,santaVoice,provisionSantaVoice}=require('./santa.cjs');
+const VERSION='0.3.11-gpt-live-lite';
 const santaEnv=()=>({...process.env,AVATAR_ECO_ID:process.env.AVATAR_SANTA_ID||SANTA_ID});
 const santaClosings=new Map();let santaRequests=[];
 const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
 const allowedOrigins=new Set([ORIGIN,process.env.RENDER_EXTERNAL_URL,process.env.PUBLIC_BASE_URL].filter(Boolean).map(x=>new URL(x).origin));
-const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js'],['/navidad-eco.js','navidad-eco.js'],['/navidad-eco.css','navidad-eco.css']]);
+const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js'],['/navidad-eco.js','navidad-eco.js'],['/navidad-eco.css','navidad-eco.css'],['/navidad/','navidad/index.html'],['/navidad/index.html','navidad/index.html']]);
 const ROOT=path.resolve(__dirname,'..');
 const MAX_SECONDS=Math.min(86400,Math.max(0,Number(process.env.MAX_SESSION_SECONDS)||0));
 const MAX_SESSIONS=Math.min(100,Math.max(0,Number(process.env.MAX_ACTIVE_SESSIONS)||0));
@@ -81,7 +81,7 @@ async function handler(req,res){
   const token=typeof body.voiceToken==='string'&&/^[a-zA-Z0-9-]{8,80}$/.test(body.voiceToken)?body.voiceToken:randomBytes(16).toString('hex');
   if(item.cancelledTokens?.has(token))return send(res,409,{error:'Intervención cancelada por producción'});
   const opening=isSanta?GREETING:typeof body.opening==='string'?body.opening:'';if(opening.length>20000)return send(res,413,{error:'El guion supera 20 000 caracteres; no se recortó.'});
-  const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:isSanta?(process.env.OPENAI_SANTA_VOICE||SANTA_VOICE):(process.env.OPENAI_LIVE_VOICE||'marin')}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
+  const session={model:MODEL,store:false,instructions:(instructions||'Habla en español de México con naturalidad.')+'\nEscucha con atención, cede la palabra cuando te interrumpan. No hagas preguntas por obligación. Responde directamente, sin delegación ni herramientas.',audio:{output:{voice:isSanta?santaVoice():(process.env.OPENAI_LIVE_VOICE||'marin')}},client:{data_channel:{allowed_client_events:['session.close'],allowed_server_events:['session.started','session.closed','session.input_transcript.delta','session.output_transcript.delta','session.usage.updated','error'].map(type=>({type}))}}};
   if(isSanta){session.instructions=instructions;session.client.data_channel.allowed_client_events.push('session.instructions.append');session.client.data_channel.allowed_server_events=[{type:'session.started'},{type:'session.closed'},{type:'error'}];session.input=[{role:'developer',content:[{type:'input_text',text:GREETING}]}];item.santaUsed=true;}else if(opening)session.input=[{role:'developer',content:[{type:'input_text',text:body.scripted===true?'Pronuncia AHORA una sola vez el siguiente guion exactamente como está escrito, como una maestra de ceremonias profesional ante un auditorio: alegría audible, entusiasmo positivo, energía, ritmo dinámico, énfasis natural y calidez. No grites ni agregues, resumas, preguntes, saludes de nuevo o improvises palabras. Sigue la dirección vocal del bloque. Luego guarda silencio hasta que producción cierre la intervención. GUION:\n'+opening:'Comienza ahora con esta apertura, en español de México, y después escucha: '+opening}]}];
   item.starting=true;item.voiceToken=token;item.avatar.setVoiceToken(token);item.loggedTranscript=false;console.info('[OpenAI] inicio '+(body.scripted?'locución':'diálogo')+' · caracteres de apertura '+opening.length);
   const start=now();
@@ -125,6 +125,7 @@ wss.on('connection',(ws,req,handle)=>{
  item.avatarStartTask=avatar.start();
 });
 if(require.main===module){
+ if(process.env.SANTA_PROVISION_VOICE==='1'&&!process.env.OPENAI_SANTA_VOICE_ID)void provisionSantaVoice().then(id=>{if(id)console.info('[Navidad ECO] voz creada: '+id);}).catch(err=>console.warn('[Navidad ECO] creación de voz no confirmada: '+err.message));
  server.listen(Number(process.env.PORT||10000),'0.0.0.0',()=>console.log('AvatarECO '+VERSION+' listo, claves privadas '+(health().configured.openai?'presentes':'pendientes')));
  const shutdown=()=>{server.close();Promise.allSettled([...active.keys()].map(stop)).finally(()=>process.exit(0));setTimeout(()=>process.exit(1),9000).unref();};
  process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
