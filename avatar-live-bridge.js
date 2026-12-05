@@ -16,9 +16,10 @@ class EcoLiveBridge{
  }
  emit(type,data){this.onEvent?.(type,data);}
  send(type,data={}){if(this.ws?.readyState===1&&this.ws.bufferedAmount<512000){this.ws.send(JSON.stringify({type,voiceToken:this.voiceToken,...data}));return true;}return false;}
- fail(e){if(this.closed||this.failed)return;this.failed=true;this.onError?.(e instanceof Error?e:Error(String(e)));void this.stop();}
- async prepare(){
-  const start=performance.now(), d=await post(this.base,'/api/live/prepare',{},this.abort.signal);
+ fail(e){if(this.closed||this.failed)return;this.failed=true;this.onError?.(e instanceof Error?e:Error(String(e)));void this.stop().catch(()=>{});}
+ async prepare(options={}){
+  this.mode=options.mode==='santa'?'santa':'event';
+  const start=performance.now(), d=await post(this.base,'/api/live/prepare',options,this.abort.signal);
   this.handle=d.handle;if(this.closed){await post(this.base,'/api/live/stop',{handle:d.handle}).catch(()=>{});throw Error('Preparación cancelada');}
   const u=new URL(this.base);u.protocol='wss:';u.pathname='/api/avatar/ws';u.searchParams.set('handle',this.handle);
   const ws=this.ws=new WebSocket(u);
@@ -27,6 +28,8 @@ class EcoLiveBridge{
     if(m.type==='avatar_media'){await this.connectRoom(m);return;}
     if(m.type==='avatar_ready'){this.ready=true;this.emit('prepared',{ms:performance.now()-start});resolve();return;}
     if(m.type==='avatar_error'){throw Error('LiveAvatar: '+m.reason);}
+    if(m.type==='santa_ending'&&this.mode==='santa'){this.emit('santaEnding',m);return;}
+    if(m.type==='santa_expired'&&this.mode==='santa'){this.emit('santaExpired',m);return;}
     if(m.type==='voice_error'){if(!m.voiceToken||m.voiceToken===this.voiceToken)this.emit('voiceError',{reason:m.reason});return;}
     if(['avatar_speak_start','avatar_speak_end','avatar_interrupted','audio_first_pcm','audio_stats','bridge_backpressure'].includes(m.type)&&(!this.voiceToken||(m.voiceToken&&m.voiceToken!==this.voiceToken)))return;
     if(m.type==='bridge_backpressure'){this.emit('voiceError',{reason:'El puente de audio perdió continuidad. La intervención se detendrá.'});return;}
@@ -65,7 +68,7 @@ class EcoLiveBridge{
   this.silentInput={source,dest};return dest.stream;
  }
  releaseSilentInput(){const s=this.silentInput;this.silentInput=null;if(!s)return;try{s.source.stop();s.source.disconnect();}catch{}for(const t of s.dest.stream.getTracks())t.stop();}
- async begin(opening,context,scripted=false){
+ async begin(opening,context,scripted=false,options={}){
   if(this.closed||!this.ready||this.pc)throw Error('Sesión no preparada o ya iniciada');
   if(!this.ctx)throw Error('El navegador no admite AudioContext');
   await this.ctx.resume();if(this.ctx.state!=='running')throw Error('Activa el sonido del navegador');
@@ -89,12 +92,12 @@ class EcoLiveBridge{
   const start=performance.now();await pc.setLocalDescription(await pc.createOffer());
   if(pc.iceGatheringState!=='complete')await deadline(new Promise(resolve=>{const f=()=>{if(pc.iceGatheringState==='complete'){pc.removeEventListener('icegatheringstatechange',f);resolve();}};pc.addEventListener('icegatheringstatechange',f);}),10000,'No se completó la conexión de red (ICE)');
   if(!valid())throw Error('Intervención cancelada');
-  const d=await post(this.base,'/api/live/start',{handle:this.handle,voiceToken:token,sdp:pc.localDescription.sdp,instructions:context||this.context,opening,scripted},this.voiceAbort.signal);
+  const d=await post(this.base,'/api/live/start',{handle:this.handle,voiceToken:token,sdp:pc.localDescription.sdp,instructions:context||this.context,opening,scripted,...(this.mode==='santa'?{demoData:options.demoData}:{} )},this.voiceAbort.signal);
   if(!valid())throw Error('Intervención cancelada');
   this.audioRoute=d.audioRoute||'browser';if(this.audioRoute==='browser')await this.ctx.audioWorklet.addModule(new URL('avatar-pcm-worklet.js?v=0.2.4',document.baseURI));
   await pc.setRemoteDescription({type:'answer',sdp:d.sdp});
   await deadline((async()=>{while(valid()&&!started)await sleep(50);if(!valid())throw Error('Intervención cancelada');})(),18000,'GPT-Live no confirmó el inicio');
-  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs,audioRoute:this.audioRoute});
+  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs,audioRoute:this.audioRoute,expiresAt:d.expiresAt,remainingMs:d.remainingMs});
  }
  capture(track){
   const source=this.source=this.ctx.createMediaStreamSource(new MediaStream([track]));
@@ -109,8 +112,9 @@ class EcoLiveBridge{
   };
  }
  mute(muted){for(const t of this.mic?.getAudioTracks()||[])t.enabled=!muted;this.send('listening',{on:!muted});}
+ requestSantaFarewell(){if(this.mode!=='santa'||this.ch?.readyState!=='open')return false;try{this.ch.send(JSON.stringify({type:'session.instructions.append',event_id:crypto.randomUUID(),delegation_id:null,content:'La llamada está por terminar. Despídete ahora brevemente usando el nombre ficticio y agradeciendo a Embotelladora de Colima. Desea feliz Navidad, sin preguntas nuevas.'}));return true;}catch{return false;}}
  silenceOutput(){if(this.outputVideo)this.outputVideo.muted=true;}
- async stopVoice(){
+ async stopVoice({localOnly=false}={}){
   this.silenceOutput();const token=this.voiceToken;this.voiceEpoch++;this.voiceAbort?.abort();this.mute(true);this.voiceToken=null;
   const ch=this.ch,pc=this.pc;this.ch=null;this.pc=null;this.releaseSilentInput();
   try{if(ch?.readyState==='open')ch.send(JSON.stringify({type:'session.close'}));}catch{}
@@ -118,9 +122,13 @@ class EcoLiveBridge{
   if(this.pcm)this.pcm.port.onmessage=null;
   for(const n of [this.source,this.pcm,this.zero])try{n?.disconnect();}catch{}
   this.source=this.pcm=this.zero=null;this.audioRoute='pending';this.speaking=false;this.playingId=null;this.audioPending=false;this.suppressed=false;
-  if(this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token},AbortSignal.timeout(14000));
+  if(!localOnly&&this.handle&&token)await post(this.base,'/api/live/voice-stop',{handle:this.handle,voiceToken:token},AbortSignal.timeout(14000));
  }
  async stop(){
+  if(this.mode==='santa'){
+   if(this.santaStopTask)return this.santaStopTask;this.closed=true;this.abort.abort();this.silenceOutput();
+   this.santaStopTask=(async()=>{try{await this.stopVoice({localOnly:true});if(this.handle)await post(this.base,'/api/live/stop',{handle:this.handle},AbortSignal.timeout(35000));}finally{for(const n of this.gainNodes||[])try{n?.disconnect();}catch{}for(const t of this.gainStream?.getTracks()||[])t.stop();try{this.ws?.close();}catch{}try{await this.room?.disconnect();}catch{}}})();return this.santaStopTask;
+  }
   if(this.closed)return;this.closed=true;this.abort.abort();try{await this.stopVoice();}catch{}
   for(const n of this.gainNodes||[])try{n?.disconnect();}catch{}
   for(const t of this.gainStream?.getTracks()||[])t.stop();
