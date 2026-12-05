@@ -21,7 +21,9 @@
 #santaDialog .santa-icon{display:inline-block;vertical-align:middle;margin-right:6px;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #santaCall{background:#0d3026;color:#fdf6e4;padding:16px;position:relative;text-align:center}
 #santaDialog .santa-screen{height:clamp(250px,54dvh,590px);position:relative;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,#2e664b,#102f26 65%);border:1px solid #c4a36955;border-radius:12px}
-#santaVideo{width:100%;height:100%;min-height:0;object-fit:contain;background:#102820}
+#santaVideo{position:absolute;inset:0;display:block;width:100%;height:100%;min-height:0;object-fit:cover;object-position:85% 35%;transform:scale(1.32);transform-origin:68% 33%;background:#102820}
+/* Santa aparece a la derecha en el vídeo 16:9. El encuadre vertical llena el marco sin franjas. */
+@media(max-width:600px){#santaVideo{object-position:87% 35%;transform:scale(1.12);transform-origin:65% 35%}}
 #santaConnect{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:10px;padding:14px;background:radial-gradient(ellipse at center,#215840,#102d24 80%);z-index:1}
 #santaConnect .santa-orbit{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;border:1px solid #e8c67a80;position:relative}
 #santaConnect .santa-orbit:before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid transparent;border-top-color:#f2d394;animation:santa-spin 1.7s linear infinite}
