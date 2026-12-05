@@ -97,7 +97,7 @@ class EcoLiveBridge{
   this.audioRoute=d.audioRoute||'browser';if(this.audioRoute==='browser')await this.ctx.audioWorklet.addModule(new URL('avatar-pcm-worklet.js?v=0.2.4',document.baseURI));
   await pc.setRemoteDescription({type:'answer',sdp:d.sdp});
   await deadline((async()=>{while(valid()&&!started)await sleep(50);if(!valid())throw Error('Intervención cancelada');})(),18000,'GPT-Live no confirmó el inicio');
-  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs,audioRoute:this.audioRoute,expiresAt:d.expiresAt});
+  this.emit('connected',{ms:performance.now()-start,negotiationMs:d.negotiationMs,audioRoute:this.audioRoute,expiresAt:d.expiresAt,remainingMs:d.remainingMs});
  }
  capture(track){
   const source=this.source=this.ctx.createMediaStreamSource(new MediaStream([track]));

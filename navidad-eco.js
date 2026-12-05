@@ -21,7 +21,7 @@ function clock(s){if(!valid(s)||!s.deadline)return;const left=Math.max(0,Math.ce
 function event(s,type,data){if(!valid(s))return;
  if(type==='stage'){const labels={'token-request':'Estableciendo conexión especial…','token-ok':'Localizando el taller de Santa Claus…','start-ok':'Conectando con el Polo Norte…','control-connected':'Conectando con el Polo Norte…','media-ready':'Conectando con el Polo Norte…'};if(labels[data.stage])stage.textContent=labels[data.stage];}
  if(type==='voiceReady')status.textContent='Conexión establecida. Esperando a Santa…';
- if(type==='connected'){s.deadline=Number(data.expiresAt)||Date.now()+s.seconds*1000;s.tick=setInterval(()=>clock(s),250);clock(s);}
+ if(type==='connected'){s.deadline=Date.now()+(Number(data.remainingMs)||s.seconds*1000);s.tick=setInterval(()=>clock(s),250);clock(s);}
  if(type==='speakStart'){s.greeted=true;clearTimeout(s.greetingTimer);status.textContent=s.ending?'Santa se está despidiendo…':'Santa está hablando';}
  if(type==='speakEnd'&&!data?.interrupted){status.textContent=s.ending?'Finalizando llamada…':s.muted?'Micrófono silenciado':'Santa te escucha';}
  if(type==='santaEnding'){s.ending=true;status.textContent='Santa se está preparando para despedirse…';if(data?.fallback&&!s.bridge.requestSantaFarewell())status.textContent='La llamada está por terminar…';}
@@ -44,7 +44,7 @@ async function dial(ev){
   const bridge=s.bridge=new window.EcoLiveBridge({base:window.ecoLiveBase(),context:'',mic:stream,audioContext:s.ctx,onEvent:(type,data)=>event(s,type,data),onError:err=>{if(valid(s))void finish('No se pudo mantener la llamada. '+err.message);}});
   status.textContent='Conectando con Santa…';await bridge.prepare({mode:'santa',durationMinutes:minutes,demo:true});if(!valid(s))return;
   await bridge.attach(video);if(!valid(s))return;video.hidden=false;video.muted=false;await video.play();if(!valid(s))return;
-  stage.textContent='¡Conexión establecida!';status.textContent='Iniciando conversación…';
+  stage.textContent='¡Conexión establecida!';status.textContent='Iniciando conversación…';await new Promise(r=>setTimeout(r,400));if(!valid(s))return;overlay.hidden=true;
   await bridge.begin('', '', false,{demoData});if(!valid(s))return;
   clearTimeout(s.setupTimer);overlay.hidden=true;setMic(s,false);micButton.disabled=false;
   if(!s.greeted){status.textContent='Esperando el saludo de Santa…';s.greetingTimer=setTimeout(()=>{if(valid(s)&&!s.greeted)status.textContent='Santa aún no ha saludado. Puedes hablarle o colgar.';},12000);}
