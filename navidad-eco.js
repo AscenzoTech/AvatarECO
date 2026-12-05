@@ -53,9 +53,9 @@ async function dial(ev){
   reset();for(const key of Object.keys(demoData))delete demoData[key];
  }catch(err){if(valid(s))await finish('No se pudo conectar: '+(err?.message||'error de llamada'));}
 }
-get('tabSanta').onclick=()=>{if(!window.ecoCanOpenSanta?.()){window.alert('Finaliza primero la sesión de Eventos GOCSA.');return;}reset();result.textContent='';dialog.showModal();};
-get('santaBack').onclick=()=>{if(!current&&!closing){reset();dialog.close();}};
-dialog.addEventListener('cancel',e=>{e.preventDefault();if(current||closing){void finish();}else{reset();dialog.close();}});
+if(get('tabSanta'))get('tabSanta').onclick=()=>{if(!window.ecoCanOpenSanta?.()){window.alert('Finaliza primero la sesión de Eventos GOCSA.');return;}reset();result.textContent='';dialog.showModal();};
+get('santaBack').onclick=()=>{if(!current&&!closing){reset();dialog.close?.();}};
+dialog.addEventListener('cancel',e=>{e.preventDefault();if(current||closing){void finish();}else{reset();dialog.close?.();}});
 get('santaExample').onclick=()=>{get('santaNombre').value='Sofía';get('santaEdad').value='7';get('santaPapa').value='Carlos';get('santaMama').value='Ana';get('santaColaborador').value='Su papá, Carlos';get('santaFamilia').value='Mateo, su hermano';get('santaInfo').value='Le gustan los dinosaurios y tiene una perrita llamada Nube.';};
 form.addEventListener('submit',dial);
 micButton.onclick=()=>{const s=current;if(s&&!micButton.disabled)setMic(s,!s.muted);};
