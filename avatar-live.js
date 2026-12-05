@@ -324,6 +324,7 @@ $('ecoLightView').checked=lightView;$('ecoLightView').onchange=()=>{lightView=$(
 $('ecoSilence').value=String(silenceMs);$('ecoSilence').onchange=()=>{silenceMs=Number($('ecoSilence').value)||1200;try{localStorage.setItem('AvatarECO.silenceMs',String(silenceMs));}catch{}updateMic();};
 $('openProjection').addEventListener('click',bindProjectionClose);
 window.addEventListener('beforeunload',dispose);
+window.ecoCanOpenSanta=()=>{if(presence||presenceTask||voiceEnding||playPending||live||activeId||launching)return false;releaseReserve();return true;};
 render();
 showStandby('Producción preparada');document.body.classList.remove('eco-booting');fitText($('script'));fitText($('opening'));fitText($('followups'));
 // Preparar interfaz completa antes de consultar el motor. No grabar ni iniciar LiveAvatar.

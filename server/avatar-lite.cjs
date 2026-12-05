@@ -10,7 +10,7 @@ function createAvatar({env,WS,send,onReady,onEnd,onFailure,maxSeconds,fetcher=fe
   stopTask=fetcher(URL_BASE+'/stop',{method:'POST',headers:{'X-API-KEY':env.LIVEAVATAR_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({session_id:id,reason:'USER_CLOSED'}),signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)console.warn('LiveAvatar stop HTTP',r.status);}).catch(()=>console.warn('LiveAvatar stop not confirmed'));
   return stopTask;
  }
- function close(){closing=true;clearTimeout(tailTimer);tailTimer=null;settleClear(false);clearInterval(heartbeat);try{if(socket?.readyState<2)socket.close();}catch(_){}if(id&&!stopping)void stopRemote();}
+ function close(){closing=true;clearTimeout(tailTimer);tailTimer=null;settleClear(false);clearInterval(heartbeat);try{if(socket?.readyState<2)socket.close();}catch(_){}if(id&&!stopping)return stopRemote();return stopTask;}
  function report(stage){console.info('[LiveAvatar LITE] '+stage);send('avatar_stage',{stage});}
  function fail(stage='control-error'){if(closing)return;report(stage);close();onFailure(stage);}
  function command(type,extra={}){if(closing||!controlReady||socket?.readyState!==1)return false;try{socket.send(JSON.stringify({type,event_id:randomUUID(),...extra}));return true;}catch(_){fail();return false;}}

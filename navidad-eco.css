@@ -1,0 +1,40 @@
+/* Navidad ECO — pantalla de videollamada, sin afectar la consola GOCSA. */
+#tabSanta{color:#145d46;border-color:#b7d3c1}#tabSanta:hover{background:#eaf6ef}
+#santaDialog{border:0;padding:0;width:min(900px,96vw);max-width:none;max-height:94dvh;border-radius:20px;background:#f8f6ef;color:#243a32;box-shadow:0 24px 90px #001d1555;overflow:auto}
+#santaDialog::backdrop{background:#081b17bb;backdrop-filter:blur(4px)}
+#santaDialog .santa-header{padding:22px 24px 19px;background:linear-gradient(135deg,#103b2b,#1e6248);color:#fff8e5;text-align:center;position:relative}
+#santaDialog .santa-brand{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#e9d4a8}
+#santaDialog h2{font-size:clamp(22px,4vw,33px);letter-spacing:.1em;margin:6px 0 0;line-height:1.15}
+#santaDialog .santa-sub{color:#f1d5a1;font-size:15px;margin:5px 0}
+#santaDialog .santa-origin{font-size:12px;color:#e2eae2}
+#santaBack{position:absolute;top:12px;right:12px;color:#fff;background:#ffffff13;border-color:#ffffff44;font-size:12px;padding:6px 9px}
+#santaForm{padding:20px 24px 24px}
+#santaDialog .santa-demo{font-size:12px;line-height:1.45;color:#665329;background:#f5ead2;border:1px solid #e7d7b0;padding:10px 12px;border-radius:9px;margin:0 0 16px}
+#santaDialog .santa-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
+#santaDialog label{display:grid;gap:5px;font-size:12px;font-weight:650;color:#294a3d}
+#santaDialog input:not([type=checkbox]),#santaDialog select,#santaDialog textarea{box-sizing:border-box;width:100%;min-width:0;background:white;color:#243a32;border:1px solid #cfd8cd;border-radius:8px;padding:9px 11px;font:inherit;font-size:16px}
+#santaDialog .santa-full{grid-column:1/-1}
+#santaDialog .santa-consent{display:flex;align-items:flex-start;gap:9px;font-weight:500;margin:14px 0}
+#santaDialog .santa-consent input{margin-top:3px;accent-color:#276749}
+#santaDialog .santa-form-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+#santaDial{background:#236748;color:#fff;border-color:#236748;padding:12px 20px;border-radius:30px}
+#santaDialog .santa-icon{display:inline-block;vertical-align:middle;margin-right:6px;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#santaCall{background:#0d3026;color:#fdf6e4;padding:16px;position:relative;text-align:center}
+#santaDialog .santa-screen{height:clamp(250px,54dvh,590px);position:relative;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,#2e664b,#102f26 65%);border:1px solid #c4a36955;border-radius:12px}
+#santaVideo{width:100%;height:100%;min-height:0;object-fit:contain;background:#102820}
+#santaConnect{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:10px;padding:14px;background:radial-gradient(ellipse at center,#215840,#102d24 80%);z-index:1}
+#santaConnect .santa-orbit{width:110px;height:110px;border-radius:50%;display:grid;place-items:center;border:1px solid #e8c67a80;position:relative}
+#santaConnect .santa-orbit:before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid transparent;border-top-color:#f2d394;animation:santa-spin 1.7s linear infinite}
+#santaConnect .santa-orbit svg{width:53px;height:53px;stroke:#f1d9a3;fill:none;stroke-width:1.5}
+@keyframes santa-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#santaConnect .santa-orbit:before{animation:none}}
+#santaConnect strong{font-size:18px;color:#fff5dc}#santaConnect small{color:#cbdcd0;font-size:12px}
+#santaCallStatus{font-size:13px;color:#d7e7db;margin:9px 0 2px;min-height:1.5em}
+#santaTimer{font-size:12px;font-variant-numeric:tabular-nums;color:#d9cfab}
+#santaDialog .santa-call-controls{display:flex;justify-content:center;gap:20px;margin-top:12px}
+#santaDialog .santa-call-controls button{display:grid;place-items:center;gap:5px;min-width:90px;border:0;background:transparent;color:#fff;font-size:12px;padding:0}
+#santaDialog .santa-call-controls i{width:51px;height:51px;border-radius:50%;display:grid;place-items:center;background:#415a50;font-style:normal}
+#santaDialog .santa-call-controls svg{margin:0;width:24px;height:24px}
+#santaHang i{background:#b5283d!important}#santaMic[aria-pressed=true] i{background:#a17a3a!important}
+#santaResult{font-size:13px;color:#345b48;min-height:1.4em;margin:0 0 12px}
+@media(max-width:600px){#santaDialog{width:96vw;max-height:96dvh;border-radius:14px}#santaDialog .santa-header{padding:32px 12px 14px}#santaForm{padding:14px}#santaDialog .santa-fields{grid-template-columns:1fr}#santaCall{padding:10px}#santaDialog .santa-screen{height:52dvh}#santaBack{top:6px;right:6px}}
