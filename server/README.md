@@ -112,3 +112,6 @@ Se sustituye la gama verde por rojo Coca-Cola (#F40009 como acento y rojo oscuro
 
 ## v3.1.12 — formulario sin casilla
 Se elimina la casilla de confirmación. Pulsar Llamar a Santa constituye la acción afirmativa informada del adulto; permanece una nota breve vinculada al botón (IA, adultos y datos ficticios). El servidor conserva su validación de modalidad demo y límites; sin cambios de voz, encuadre ni lógica de conversación. Se actualiza reset del formulario y prueba de ciclo sin checkbox. Reversión motor 6e6dfaa47262e9d86779bc511a54d54759265fac; frontend e098509bbb577cb67245a75b0f580c73cda1d5f8.
+
+## v3.1.13 — limpieza visual del formulario
+Se elimina la nota visible de confirmación y su referencia ARIA. Se mantienen los campos ficticios y la lógica existente de demo, sin cambios de voz, audio, límites o motor. La eliminación visual no acredita consentimiento ni habilita uso con menores reales; se mantiene el alcance de prueba adulta acordado y las verificaciones de privacidad pendientes. Reversión motor f29f854848d478f2fde552c34df0ed5e12791065; frontend 0d0d2eace62e2a5c7cc34857c283a7f4532d88bc.
