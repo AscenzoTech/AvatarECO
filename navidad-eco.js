@@ -11,7 +11,7 @@ function stopTracks(s){for(const t of s.mic?.getTracks()||[])try{t.stop();}catch
 function finish(message='Llamada finalizada. Puedes iniciar otra.') {
  if(closing)return closing;
  const s=current;if(!s){reset();return Promise.resolve();}
- current=null;s.cancelled=true;clearInterval(s.tick);clearTimeout(s.greetingTimer);clearTimeout(s.setupTimer);video.muted=true;stopTracks(s);micButton.disabled=true;get('santaHang').disabled=true;status.textContent='Colgando…';
+ current=null;s.cancelled=true;clearInterval(s.tick);clearTimeout(s.greetingTimer);clearTimeout(s.setupTimer);video.muted=true;window.ecoSantaAudio?.detach(s.bridge);stopTracks(s);micButton.disabled=true;get('santaHang').disabled=true;status.textContent='Colgando…';
  closing=(async()=>{let warning='';try{await s.bridge?.stop();}catch{warning=' No se pudo confirmar el cierre remoto; revisa la conexión.';}finally{
   try{await s.ctx?.close();}catch{}video.pause();video.srcObject=null;video.hidden=true;overlay.hidden=false;call.hidden=true;form.hidden=false;reset();result.textContent=message+warning;get('santaHang').disabled=false;get('santaBack').disabled=false;get('santaDial').disabled=false;timer.textContent='—:—';closing=null;
  }})();return closing;
@@ -43,7 +43,7 @@ async function dial(ev){
   s.mic=stream;for(const t of stream.getAudioTracks())t.enabled=false;
   const bridge=s.bridge=new window.EcoLiveBridge({base:window.ecoLiveBase(),context:'',mic:stream,audioContext:s.ctx,onEvent:(type,data)=>event(s,type,data),onError:err=>{if(valid(s))void finish('No se pudo mantener la llamada. '+err.message);}});
   status.textContent='Conectando con Santa…';await bridge.prepare({mode:'santa',durationMinutes:minutes,demo:true,santaVoice:selectedVoice});if(!valid(s))return;
-  await bridge.attach(video);if(!valid(s))return;video.hidden=false;video.muted=false;await video.play();if(!valid(s))return;
+  await bridge.attach(video);if(!valid(s))return;await window.ecoSantaAudio?.attach(bridge,selectedVoice);if(!valid(s))return;video.hidden=false;video.muted=false;await video.play();if(!valid(s))return;
   stage.textContent='¡Conexión establecida!';status.textContent='Iniciando conversación…';await new Promise(r=>setTimeout(r,400));if(!valid(s))return;overlay.hidden=true;
   await bridge.begin('', '', false,{demoData});if(!valid(s))return;
   clearTimeout(s.setupTimer);overlay.hidden=true;setMic(s,false);micButton.disabled=false;

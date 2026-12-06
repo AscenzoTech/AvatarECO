@@ -47,3 +47,18 @@ body.santa-standalone #santaDialog{margin:auto;width:min(900px,100%);max-height:
 body.santa-standalone #santaBack{display:none!important}
 #santaDialog [hidden]{display:none!important}
 #santaDialog button{cursor:pointer;border:1px solid #cfd8cd;background:#fff;color:#243a32;border-radius:8px;padding:9px 13px;font:inherit;font-weight:650}#santaDialog button:disabled{opacity:.5;cursor:default}#santaDialog #santaDial{background:#236748;color:white;border-color:#236748}#santaDialog .santa-call-controls button{border:0;background:transparent;color:white;padding:0;font-size:12px}
+
+/* Panel temporal para calibración durante una llamada de prueba. */
+#santaAudioLab{margin:15px auto 0;padding:12px;text-align:left;max-width:650px;border:1px solid #ffffff30;border-radius:12px;background:#163e31;color:#f3eee2}
+#santaAudioLab summary{cursor:pointer;font-size:13px;font-weight:700;color:#f6e2b0}
+#santaAudioVoice,#santaAudioState{font-size:12px;color:#d3dfd5;margin:7px 0}
+#santaAudioLab .santa-audio-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 15px}
+#santaAudioLab label{display:grid;grid-template-columns:1fr auto;gap:3px 8px;color:#f6f2e7;font-size:12px}
+#santaAudioLab label output{font-variant-numeric:tabular-nums;color:#eed39a}
+#santaDialog #santaAudioLab input[type=range]{grid-column:1/-1;box-sizing:border-box;width:100%;padding:0;height:25px;background:transparent;border:0;accent-color:#d3b16b}
+#santaAudioLab .santa-audio-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+#santaDialog #santaAudioLab button{font-size:12px;padding:7px 9px;color:#163e31;background:#f7f1e2;border-color:#e0d2b4}
+#santaDialog #santaAudioLab button[aria-pressed=true]{background:#d9b66c}
+#santaAudioSummary{display:block;margin:10px 0 5px;font-size:12px;color:#eed39a;font-variant-numeric:tabular-nums}
+#santaAudioLab small{display:block;font-size:11px;color:#c8d7ca}
+@media(max-width:600px){#santaAudioLab{padding:10px}#santaAudioLab .santa-audio-grid{gap:8px 10px}}
