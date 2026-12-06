@@ -97,3 +97,6 @@ Mantiene el preset sugerido aprobado como referencia (-3 st, +3 dB graves, -2 dB
 
 ## v3.1.7 — perfil de voz aprobado
 Valores de la captura del operador: Destello, tono -3 semitonos, graves +7 dB, medios -1 dB, agudos -8 dB, volumen 125%. Reverberación ajustada a 10% (decisión de calibración, antes 6%); mismas reflexiones cortas 23–93 ms y filtro 2.1 kHz. Se elimina panel temporal y selector en ambas entradas. Servidor fija Destello independientemente de clientes antiguos. Procesamiento se aplica automáticamente a la única salida local Santa; eventos y micrófono sin cambios. Si AudioWorklet no está disponible se conserva EQ sin cambio de tono; pendiente comprobación auditiva final. Respaldo recuperable: motor c448bca67483992095d42b891bea47a4b316cd9f; frontend 9d0429b7586c4a449be3262634cbe5b0d927d9bf.
+
+## v3.1.8 — indicador de versión visible
+Solo cambio visual: texto pequeño v3.1.8 bajo el encabezado de Navidad, en formulario y llamada. Sin cambios en voz, audio, video ni motor (0.3.17). Reversión motor d372b572d7811ec0958d62496d674a8631c4b918; frontend c28437cfeb478e948c77b724a1d74571170554f2.
