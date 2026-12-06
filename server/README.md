@@ -100,3 +100,6 @@ Valores de la captura del operador: Destello, tono -3 semitonos, graves +7 dB, m
 
 ## v3.1.8 — indicador de versión visible
 Solo cambio visual: texto pequeño v3.1.8 bajo el encabezado de Navidad, en formulario y llamada. Sin cambios en voz, audio, video ni motor (0.3.17). Reversión motor d372b572d7811ec0958d62496d674a8631c4b918; frontend c28437cfeb478e948c77b724a1d74571170554f2.
+
+## v3.1.9 — formulario simplificado
+Se retira el bloque introductorio de demostración y se conserva el aviso mínimo de IA y privacidad en el consentimiento obligatorio del operador adulto. Solo cambio de texto; motor y audio intactos. Reversión frontend 42877a94202473ccd913cacb7bf292acf202a722; rama motor 8ccd8ebd172062952bc02de24362c0bd8d6d574a.
