@@ -109,3 +109,6 @@ Se incorpora el PNG oficial «Eco Coca Cola Transparente.png» (67,774 bytes) de
 
 ## v3.1.11 — paleta roja Navidad
 Se sustituye la gama verde por rojo Coca-Cola (#F40009 como acento y rojo oscuro para superficies y llamada), con texto blanco/crema, detalles dorados y formulario claro. Logo original, encuadre, audio, voz y duración intactos. Botón de colgar distinguible con contorno claro. Reversión motor 2bdcce67dd87ef74e05eccd805f5dfe1a5b9bf34; frontend 373d2cbc32c751b5f73e3b81e07be7955c7bebad.
+
+## v3.1.12 — formulario sin casilla
+Se elimina la casilla de confirmación. Pulsar Llamar a Santa constituye la acción afirmativa informada del adulto; permanece una nota breve vinculada al botón (IA, adultos y datos ficticios). El servidor conserva su validación de modalidad demo y límites; sin cambios de voz, encuadre ni lógica de conversación. Se actualiza reset del formulario y prueba de ciclo sin checkbox. Reversión motor 6e6dfaa47262e9d86779bc511a54d54759265fac; frontend e098509bbb577cb67245a75b0f580c73cda1d5f8.
