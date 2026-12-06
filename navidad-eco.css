@@ -47,3 +47,6 @@ body.santa-standalone #santaDialog{margin:auto;width:min(900px,100%);max-height:
 body.santa-standalone #santaBack{display:none!important}
 #santaDialog [hidden]{display:none!important}
 #santaDialog button{cursor:pointer;border:1px solid #cfd8cd;background:#fff;color:#243a32;border-radius:8px;padding:9px 13px;font:inherit;font-weight:650}#santaDialog button:disabled{opacity:.5;cursor:default}#santaDialog #santaDial{background:#236748;color:white;border-color:#236748}#santaDialog .santa-call-controls button{border:0;background:transparent;color:white;padding:0;font-size:12px}
+
+/* Identidad institucional: PNG blanco transparente original del Drive ECO. */
+#santaDialog .santa-logo{display:block;width:240px;max-width:75%;height:auto;object-fit:contain;margin:0 auto 10px;}
