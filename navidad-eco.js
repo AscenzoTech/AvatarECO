@@ -5,7 +5,7 @@ const get=id=>document.getElementById(id),dialog=get('santaDialog');if(!dialog)r
 const form=get('santaForm'),video=get('santaVideo'),call=get('santaCall'),overlay=get('santaConnect'),stage=get('santaStage'),status=get('santaCallStatus'),timer=get('santaTimer'),result=get('santaResult'),micButton=get('santaMic');
 const fields={nombre:'santaNombre',edad:'santaEdad',papa:'santaPapa',mama:'santaMama',colaborador:'santaColaborador',familia:'santaFamilia',informacion:'santaInfo'};
 let current=null,closing=null;
-const reset=()=>{form.reset();for(const id of Object.values(fields))get(id).value='';get('santaDemo').checked=false;};
+const reset=()=>{form.reset();for(const id of Object.values(fields))get(id).value='';};
 function setMic(s,muted){s.muted=muted;s.bridge?.mute(muted);micButton.setAttribute('aria-pressed',String(muted));get('santaMicText').textContent=muted?'Activar micrófono':'Silenciar micrófono';}
 function stopTracks(s){for(const t of s.mic?.getTracks()||[])try{t.stop();}catch{}s.mic=null;}
 function finish(message='Llamada finalizada. Puedes iniciar otra.') {
