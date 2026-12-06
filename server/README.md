@@ -103,3 +103,6 @@ Solo cambio visual: texto pequeño v3.1.8 bajo el encabezado de Navidad, en form
 
 ## v3.1.9 — formulario simplificado
 Se retira el bloque introductorio de demostración y se conserva el aviso mínimo de IA y privacidad en el consentimiento obligatorio del operador adulto. Solo cambio de texto; motor y audio intactos. Reversión frontend 42877a94202473ccd913cacb7bf292acf202a722; rama motor 8ccd8ebd172062952bc02de24362c0bd8d6d574a.
+
+## v3.1.10 — logo institucional en Navidad
+Se incorpora el PNG oficial «Eco Coca Cola Transparente.png» (67,774 bytes) de la carpeta Logos ECO del Drive institucional, sin cambios de color ni contenido. Sustituye el texto de marca redundante y se centra sobre NAVIDAD ECO en ambas entradas; tamaño adaptable 240px. Se sirve localmente sin cambiar permisos del archivo de Drive. Solo presentación y ruta estática PNG; voz, video, consentimiento y lógica intactos. Reversión frontend 49ce092a7f26c5b8c8bb946bf356572291b722da; rama motor 740796ffd8997868103295105c77c95e602b95d8.

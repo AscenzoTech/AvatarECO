@@ -15,7 +15,7 @@ const OPENAI='https://api.openai.com/v1/live/sessions';
 const MODEL='gpt-live-1.1';
 const ORIGIN='https://ascenzotech.github.io';
 const allowedOrigins=new Set([ORIGIN,process.env.RENDER_EXTERNAL_URL,process.env.PUBLIC_BASE_URL].filter(Boolean).map(x=>new URL(x).origin));
-const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js'],['/navidad-eco.js','navidad-eco.js'],['/navidad-audio.js','navidad-audio.js'],['/navidad-pitch-worklet.js','navidad-pitch-worklet.js'],['/navidad-eco.css','navidad-eco.css'],['/navidad/','navidad/index.html'],['/navidad/index.html','navidad/index.html']]);
+const staticFiles=new Map([['/','index.html'],['/index.html','index.html'],['/avatar-live.js','avatar-live.js'],['/avatar-live-bridge.js','avatar-live-bridge.js'],['/avatar-pcm-worklet.js','avatar-pcm-worklet.js'],['/navidad-eco.js','navidad-eco.js'],['/navidad-audio.js','navidad-audio.js'],['/navidad-pitch-worklet.js','navidad-pitch-worklet.js'],['/navidad-eco.css','navidad-eco.css'],['/navidad/','navidad/index.html'],['/navidad/index.html','navidad/index.html'],['/navidad/logo-eco.png','navidad/logo-eco.png']]);
 const ROOT=path.resolve(__dirname,'..');
 const MAX_SECONDS=Math.min(86400,Math.max(0,Number(process.env.MAX_SESSION_SECONDS)||0));
 const MAX_SESSIONS=Math.min(100,Math.max(0,Number(process.env.MAX_ACTIVE_SESSIONS)||0));
@@ -57,7 +57,7 @@ async function handler(req,res){
  if(!cors(req,res))return send(res,403,{error:'Origen no autorizado'});
  if(req.method==='OPTIONS')return send(res,204,{});
  if(req.method==='GET'&&pathname==='/health')return send(res,200,health());
- if(req.method==='GET'&&staticFiles.has(pathname)){try{const name=staticFiles.get(pathname);const data=await fs.promises.readFile(path.join(ROOT,name));res.writeHead(200,{'Content-Type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return;}catch{return send(res,404,{error:'Archivo de consola no disponible; usa la raíz del repositorio en Render'});}}
+ if(req.method==='GET'&&staticFiles.has(pathname)){try{const name=staticFiles.get(pathname);const data=await fs.promises.readFile(path.join(ROOT,name));res.writeHead(200,{'Content-Type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':name.endsWith('.png')?'image/png':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);return;}catch{return send(res,404,{error:'Archivo de consola no disponible; usa la raíz del repositorio en Render'});}}
  if(req.method!=='POST'||!['/api/live/prepare','/api/live/start','/api/live/stop','/api/live/voice-stop'].includes(pathname))return send(res,404,{error:'Ruta desconocida'});
  if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'Se requiere JSON'});
  try{
