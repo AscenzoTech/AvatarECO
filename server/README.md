@@ -91,3 +91,6 @@ Panel en llamada con tono -8 a +2 semitonos, graves 180 Hz, medios 1.2 kHz, agud
 
 ## v3.1.5 — voz mexicana
 Destello (influencia regional mexicana documentada) vuelve como voz por defecto con laboratorio de audio v3.1.4 intacto. Alternativas anteriores solo para comparación. Dirección vocal completamente en español, seseo y léxico mexicano, entonación del occidente de México, risa de pecho. No se garantiza acento exacto ni resultado auditivo sin prueba real. Reversión motor 36d9cb95f178686cd73043f9d47ab1b6ca1b63ff y frontend ba7be1af170a8190f109088080a42f8c6a81a2dd. Sin cambios en Eventos ni otros servicios.
+
+## v3.1.6 — profundidad vocal Santa
+Mantiene el preset sugerido aprobado como referencia (-3 st, +3 dB graves, -2 dB agudos, 125% volumen) y reduce medios de -1 a -2 dB. Nuevo control Profundidad 0–20%, sugerido 6%, con cuatro reflexiones breves (23–93 ms) filtradas a 2.1 kHz, sin realimentación; ruta seca conservada. Bypass y plano desactivan reflexiones. Exclusivo de salida local Santa; no altera el micrófono ni Eventos. Confirmación auditiva pendiente. Reversión motor 88b374422b5abc1169fcea201673481353f8fab4, frontend 4de13fa1f552efa92df39e60e69d9f083029fe30.

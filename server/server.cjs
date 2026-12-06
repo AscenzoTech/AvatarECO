@@ -8,7 +8,7 @@ const {WebSocketServer,WebSocket}=require('ws');
 const {createAvatar,avatarConfigured}=require('./avatar-lite.cjs');
 const {createDirectAudio}=require('./direct-audio.cjs');
 const {SANTA_ID,FAREWELL,GREETING,duration,demoData,buildSantaPrompt,santaVoice,validateSantaVoice,provisionSantaVoice}=require('./santa.cjs');
-const VERSION='0.3.15-gpt-live-lite';
+const VERSION='0.3.16-gpt-live-lite';
 const santaEnv=()=>({...process.env,AVATAR_ECO_ID:process.env.AVATAR_SANTA_ID||SANTA_ID});
 const santaClosings=new Map();let santaRequests=[];
 const OPENAI='https://api.openai.com/v1/live/sessions';
