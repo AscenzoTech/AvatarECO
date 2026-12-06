@@ -31,7 +31,7 @@ function event(s,type,data){if(!valid(s))return;
 async function dial(ev){
  ev.preventDefault();if(current||closing||!form.reportValidity())return;
  const demoData={};for(const [key,id] of Object.entries(fields))demoData[key]=get(id).value.trim();if(!demoData.nombre){get('santaNombre').focus();return;}
- const minutes=Number(get('santaDuration').value),selectedVoice=get('santaVoice')?.value||'';
+ const minutes=Number(get('santaDuration').value);
  const s=current={cancelled:false,seconds:minutes*60,muted:true,greeted:false,ending:false};
  form.hidden=true;call.hidden=false;overlay.hidden=false;video.hidden=true;video.muted=true;get('santaDial').disabled=true;get('santaBack').disabled=true;micButton.disabled=true;micButton.setAttribute('aria-pressed','true');get('santaMicText').textContent='Micrófono cerrado';stage.textContent='Estableciendo conexión especial…';status.textContent='Habilitando micrófono…';timer.textContent='—:—';result.textContent='';
  s.setupTimer=setTimeout(()=>{if(valid(s))void finish('No se pudo establecer la llamada. Intenta nuevamente.');},100000);
@@ -42,8 +42,8 @@ async function dial(ev){
   if(!valid(s)){stream.getTracks().forEach(t=>t.stop());return;}
   s.mic=stream;for(const t of stream.getAudioTracks())t.enabled=false;
   const bridge=s.bridge=new window.EcoLiveBridge({base:window.ecoLiveBase(),context:'',mic:stream,audioContext:s.ctx,onEvent:(type,data)=>event(s,type,data),onError:err=>{if(valid(s))void finish('No se pudo mantener la llamada. '+err.message);}});
-  status.textContent='Conectando con Santa…';await bridge.prepare({mode:'santa',durationMinutes:minutes,demo:true,santaVoice:selectedVoice});if(!valid(s))return;
-  await bridge.attach(video);if(!valid(s))return;await window.ecoSantaAudio?.attach(bridge,selectedVoice);if(!valid(s))return;video.hidden=false;video.muted=false;await video.play();if(!valid(s))return;
+  status.textContent='Conectando con Santa…';await bridge.prepare({mode:'santa',durationMinutes:minutes,demo:true});if(!valid(s))return;
+  await bridge.attach(video);if(!valid(s))return;await window.ecoSantaAudio?.attach(bridge);if(!valid(s))return;video.hidden=false;video.muted=false;await video.play();if(!valid(s))return;
   stage.textContent='¡Conexión establecida!';status.textContent='Iniciando conversación…';await new Promise(r=>setTimeout(r,400));if(!valid(s))return;overlay.hidden=true;
   await bridge.begin('', '', false,{demoData});if(!valid(s))return;
   clearTimeout(s.setupTimer);overlay.hidden=true;setMic(s,false);micButton.disabled=false;
