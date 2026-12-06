@@ -106,3 +106,6 @@ Se retira el bloque introductorio de demostración y se conserva el aviso mínim
 
 ## v3.1.10 — logo institucional en Navidad
 Se incorpora el PNG oficial «Eco Coca Cola Transparente.png» (67,774 bytes) de la carpeta Logos ECO del Drive institucional, sin cambios de color ni contenido. Sustituye el texto de marca redundante y se centra sobre NAVIDAD ECO en ambas entradas; tamaño adaptable 240px. Se sirve localmente sin cambiar permisos del archivo de Drive. Solo presentación y ruta estática PNG; voz, video, consentimiento y lógica intactos. Reversión frontend 49ce092a7f26c5b8c8bb946bf356572291b722da; rama motor 740796ffd8997868103295105c77c95e602b95d8.
+
+## v3.1.11 — paleta roja Navidad
+Se sustituye la gama verde por rojo Coca-Cola (#F40009 como acento y rojo oscuro para superficies y llamada), con texto blanco/crema, detalles dorados y formulario claro. Logo original, encuadre, audio, voz y duración intactos. Botón de colgar distinguible con contorno claro. Reversión motor 2bdcce67dd87ef74e05eccd805f5dfe1a5b9bf34; frontend 373d2cbc32c751b5f73e3b81e07be7955c7bebad.
